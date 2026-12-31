@@ -4,7 +4,7 @@
 
 [下载安装版](https://github.com/JACKWang19559/DogSC-Windows/releases/download/v1.1.0/DogSC-v1.1.0-windows-x64-setup.exe) · [下载便携版](https://github.com/JACKWang19559/DogSC-Windows/releases/download/v1.1.0/DogSC-v1.1.0-windows-x64.zip) · [全部版本](https://github.com/JACKWang19559/DogSC-Windows/releases) · [使用说明](windows/使用说明.md)
 
-![Windows 剪辑台的双语字幕、预览和时间线](docs/images/editor-windows.png)
+![DogSC Windows v1.1.0 剪辑台，右上角为窗口控制按钮，下方是双语字幕预览和时间线](docs/images/editor-windows-v1.1.0.png)
 
 ## 开始录制
 
