@@ -17,7 +17,7 @@ if ($Scenario -ne 'Custom') {
     }
 }
 
-function Invoke-IsolatedSetup([string]$File,[string]$Destination,[switch]$Fails) {
+function Invoke-IsolatedSetup([string]$File,[string]$Destination,[switch]$Fails,[string]$ExpectedError) {
     $log = Join-Path $sandbox ([guid]::NewGuid().ToString('N') + '.log')
     $arguments = @('--sandbox',('"' + $sandbox + '"'))
     if ($PSBoundParameters.ContainsKey('Destination')) {
@@ -26,12 +26,16 @@ function Invoke-IsolatedSetup([string]$File,[string]$Destination,[switch]$Fails)
     }
     $proc = Start-Process -FilePath $File -WorkingDirectory $sandbox -ArgumentList $arguments -RedirectStandardError $log -WindowStyle Hidden -PassThru
     if (!$proc.WaitForExit(180000)) { throw "Timed out in $sandbox" }
+    $proc.WaitForExit() # Drain the redirected error stream before checking the reason for failure.
     if (($Fails -and $proc.ExitCode -ne 1) -or (!$Fails -and $proc.ExitCode -ne 0)) {
         throw "Sandbox setup failed ($($proc.ExitCode)) at $sandbox. $(Get-Content -LiteralPath $log -Raw)"
     }
+    if ($ExpectedError -and !(Select-String -LiteralPath $log -SimpleMatch $ExpectedError -Quiet)) {
+        throw "Expected an error mentioning $ExpectedError. Check $log"
+    }
 }
 
-function Confirm-Installation([string]$Setup,[string]$Root) {
+function Confirm-Installation([string]$Setup,[string]$Root,[string]$ForeignDesktopTarget) {
     $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($Setup).FileVersion
     $release = ([version]$version).ToString(3)
     $exe = Join-Path $Root 'DogSC.exe'
@@ -41,6 +45,10 @@ function Confirm-Installation([string]$Setup,[string]$Root) {
     foreach ($path in $menu,$desktop) {
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing link $path" }
         $link = $shell.CreateShortcut($path)
+        if ($path -eq $desktop -and $ForeignDesktopTarget) {
+            if ($link.TargetPath -ne $ForeignDesktopTarget) { throw 'Rollback replaced an unrelated desktop shortcut' }
+            continue
+        }
         if ($link.TargetPath -ne $exe -or $link.WorkingDirectory -ne $Root -or
             ($link.IconLocation -replace ',\s*0$','').Trim('"') -ne $exe) { throw "Invalid link $path" }
     }
@@ -150,6 +158,38 @@ foreach ($case in $cases) {
         Invoke-IsolatedSetup $Current -Destination $foreign -Fails
         Confirm-OnlyUserFile $foreign $foreignFile
         Confirm-Installation $Previous $default
+
+        # Trigger a late failure after the installer has updated the start menu.
+        # Keep the original .lnk bytes so even a failed assertion restores the fixture.
+        $notepad = Join-Path ([Environment]::SystemDirectory) 'notepad.exe'
+        if (!(Test-Path -LiteralPath $notepad -PathType Leaf)) { throw 'System notepad.exe is required for this fixture' }
+        $savedDesktop = [IO.File]::ReadAllBytes($desktop)
+        try {
+            $shell = New-Object -ComObject WScript.Shell
+            $conflict = $shell.CreateShortcut($desktop)
+            $conflict.TargetPath = $notepad
+            $conflict.WorkingDirectory = [Environment]::SystemDirectory
+            $conflict.IconLocation = $notepad + ',0'
+            $conflict.Save()
+            $conflictHash = (Get-FileHash -LiteralPath $desktop -Algorithm SHA256).Hash
+
+            Invoke-IsolatedSetup $Current -Destination $custom -Fails -ExpectedError 'DesktopDirectory\DogSC.lnk'
+            Confirm-Installation $Previous $default -ForeignDesktopTarget $notepad
+            if ((Get-FileHash -LiteralPath $desktop -Algorithm SHA256).Hash -ne $conflictHash) {
+                throw 'The conflicting shortcut was modified'
+            }
+            foreach ($sentinel in $settings,$project,$video) { Confirm-TestUserFile $sentinel }
+            if ((Test-Path -LiteralPath $custom) -and
+                (!(Test-Path -LiteralPath $custom -PathType Container) -or
+                 (Get-ChildItem -LiteralPath $custom -Force | Select-Object -First 1))) {
+                throw "Rollback left the migration destination nonempty: $custom"
+            }
+            Write-Host 'PASS desktop shortcut conflict rolled back the migration and left the target reusable'
+        } finally {
+            [IO.File]::WriteAllBytes($desktop,$savedDesktop)
+        }
+
+        # Retry the same destination without touching the target directory.
         Invoke-IsolatedSetup $Current -Destination $custom
         Confirm-Installation $Current $custom
         Confirm-OnlyUserFile $default $project

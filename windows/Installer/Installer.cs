@@ -345,6 +345,21 @@ namespace DogSC.Setup
             catch (UnauthorizedAccessException) { }
         }
 
+        static void RemoveEmptyFolders(IEnumerable<string> folders)
+        {
+            foreach (var dir in folders.OrderByDescending(d => d.Length))
+            {
+                try
+                {
+                    CheckLocation(dir);
+                    if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any())
+                        Directory.Delete(dir, false);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+
         public void Run(bool shortcut, Action<int, string> progress)
         {
             if (!Names.Equals(RegisteredRoot(), registration))
@@ -371,6 +386,7 @@ namespace DogSC.Setup
             var backup = Relocating ? Inside(original, ".dogsc-old-" + Guid.NewGuid().ToString("N"))
                                     : Path.Combine(stage, "old");
             var parents = new HashSet<string>(Names);
+            var created = new HashSet<string>(Names);
             bool safeCleanup = true;
             Directory.CreateDirectory(stage);
             try
@@ -395,6 +411,11 @@ namespace DogSC.Setup
                         var dest = Inside(Root, file.Substring(fresh.Length + 1));
                         if (File.Exists(dest))
                             throw new IOException("已修改的文件将保留。请将它移至其他位置后重试。\n" + dest);
+                        // A failed move can leave an otherwise empty destination
+                        // full of subfolders, which would block the next attempt.
+                        for (var dir = Path.GetDirectoryName(dest); !Names.Equals(dir, Root) && !Directory.Exists(dir);
+                             dir = Path.GetDirectoryName(dir))
+                            created.Add(dir);
                         Move(file, dest);
                     }
                 }
@@ -419,6 +440,7 @@ namespace DogSC.Setup
                 safeCleanup = false;
                 while (undo.Count > 0) undo.Pop()();
                 safeCleanup = true;
+                RemoveEmptyFolders(created);
                 throw;
             }
             finally
@@ -429,11 +451,7 @@ namespace DogSC.Setup
                     if (Relocating) CleanupStage(backup, original);
                 }
             }
-            foreach (var dir in parents.OrderByDescending(d => d.Length).Concat(new[] { existingRoot }))
-            {
-                try { if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir); }
-                catch (IOException) { }
-            }
+            RemoveEmptyFolders(parents.Concat(new[] { existingRoot }));
             progress(100, "完成");
         }
     }
