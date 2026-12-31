@@ -2,7 +2,7 @@
 
 在 Windows 11 上录制屏幕、剪掉多余片段、给操作步骤加字幕和动效，最后导出 MP4。
 
-[下载安装版](https://github.com/JACKWang19559/DogSC-Windows/releases/download/v1.0.1/DogSC-v1.0.1-windows-x64-setup.exe) · [下载便携版](https://github.com/JACKWang19559/DogSC-Windows/releases/download/v1.0.1/DogSC-v1.0.1-windows-x64.zip) · [全部版本](https://github.com/JACKWang19559/DogSC-Windows/releases) · [使用说明](windows/使用说明.md)
+[下载安装版](https://github.com/JACKWang19559/DogSC-Windows/releases/download/v1.1.0/DogSC-v1.1.0-windows-x64-setup.exe) · [下载便携版](https://github.com/JACKWang19559/DogSC-Windows/releases/download/v1.1.0/DogSC-v1.1.0-windows-x64.zip) · [全部版本](https://github.com/JACKWang19559/DogSC-Windows/releases) · [使用说明](windows/使用说明.md)
 
 ![Windows 剪辑台的双语字幕、预览和时间线](docs/images/editor-windows.png)
 
@@ -18,9 +18,16 @@
 - 用鼠标点击和手动焦点控制镜头，调整光标、背景、圆角、画中画、3D 透视和隐私遮挡。
 - 在一条时间线上组合多段视频，调整顺序、速度、定格和配乐。
 - 在画面上编辑步骤卡片、标题和手动按键提示，导入或导出 SRT。
+- 在「助手」里选择已登录的本机 AI 工具，预览剪切与字幕建议。也可通过 MCP 让其他客户端提交建议。
 - 根据设备选择 30 或 60 fps 以及软件或硬件编码。本机短测推荐 1080p60 或 4K30。
 
 ![步骤卡片及动效编辑面板](docs/images/motion-windows.png)
+
+## 本机 AI 助手
+
+点左侧空心菱形打开助手，点输入框下方的模型名切换工具和思考强度。首次使用前，请在相应工具里完成登录。点齿轮可查看版本、检查更新和管理外部客户端。
+
+![Windows 助手首页与模型选择菜单](docs/images/assistant-windows.png)
 
 ## 开发与验证
 

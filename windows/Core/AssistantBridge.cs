@@ -17,6 +17,8 @@ public sealed class AssistantBridge : IDisposable
     private AssistantSnapshot? _last;
     private bool _disposed;
 
+    public IDisposable ShareWithLocalClients() => AssistantProtocol.Share(Session);
+
     public AssistantBridge(Func<CancellationToken, Task<AssistantSnapshot>> getSnapshot,
         Func<AssistantPlan, CancellationToken, Task<bool>> stage)
     {

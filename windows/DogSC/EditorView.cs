@@ -90,7 +90,9 @@ public sealed partial class EditorView : Grid, IDisposable
     private void UpdateLayoutWidths()
     {
         var visible = _inspectorVisible && (_showOnNarrow || (!_narrow && (_studio == Studio.None || _layout.Width >= 980)));
-        _sideColumn.Width = new GridLength(_studio == Studio.None ? 0 : _layout.Width < 1130 ? 249 : 272);
+        _sideColumn.Width = new GridLength(_studio == Studio.None ? 0 :
+            _studio == Studio.Assistant ? Math.Clamp(_layout.Width * .24, 266, 360) :
+            _layout.Width < 1130 ? 249 : 272);
         _inspectorColumn.Width = new GridLength(!visible ? 0 : _layout.Width < 1130 ? 253 : 296);
         _work.Children[1].Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         _inspectorButton.Visibility = visible ? Visibility.Collapsed : Visibility.Visible;
@@ -122,6 +124,23 @@ public sealed partial class EditorView : Grid, IDisposable
         Glyph = char.ConvertFromUtf32((int)symbol), FontSize = size,
         VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false
     };
+
+    // Use the four curves of AppLineIcon.sparkle with a transparent centre.
+    private static Microsoft.UI.Xaml.Shapes.Path AssistantMark(double size, uint color)
+    {
+        Windows.Foundation.Point P(double x, double y) => new((x - 1.5) * size / 17, (y - 1.5) * size / 17);
+        var outline = new PathFigure { StartPoint = P(10, 3.5), IsClosed = true, IsFilled = false, Segments = new() };
+        outline.Segments.Add(new BezierSegment { Point1 = P(10.6, 6.8), Point2 = P(13.2, 9.4), Point3 = P(16.5, 10) });
+        outline.Segments.Add(new BezierSegment { Point1 = P(13.2, 10.6), Point2 = P(10.6, 13.2), Point3 = P(10, 16.5) });
+        outline.Segments.Add(new BezierSegment { Point1 = P(9.4, 13.2), Point2 = P(6.8, 10.6), Point3 = P(3.5, 10) });
+        outline.Segments.Add(new BezierSegment { Point1 = P(6.8, 9.4), Point2 = P(9.4, 6.8), Point3 = P(10, 3.5) });
+        return new()
+        {
+            Width = size, Height = size, Data = new PathGeometry { Figures = new() { outline } },
+            Stroke = Brush(color), StrokeThickness = 1.5 * size / 17, StrokeLineJoin = PenLineJoin.Round,
+            VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false
+        };
+    }
 
     private static StackPanel Row(double gap) => new()
     {
@@ -155,9 +174,12 @@ public sealed partial class EditorView : Grid, IDisposable
     }
 
     private static Button Tool(Symbol icon, string tooltip, Action? action = null, string? text = null, bool primary = false)
+        => Tool(Glyph(icon), tooltip, action, text, primary);
+
+    private static Button Tool(FrameworkElement icon, string tooltip, Action? action = null, string? text = null, bool primary = false)
     {
         var content = Row(7);
-        content.Children.Add(Glyph(icon));
+        content.Children.Add(icon);
         if (text != null)
             content.Children.Add(Label(text, 13, primary ? Contrast : Ink, primary));
         var button = new Button
@@ -207,6 +229,10 @@ public sealed partial class EditorView : Grid, IDisposable
         _disposed = true;
         Loaded -= OnEditorLoaded;
         _operationCancellation?.Cancel();
+        _assistantScan?.Cancel();
+        _assistantScan?.Dispose();
+        _assistantImage = null;
+        _activeProject?.Dispose();
         _bridge?.Dispose();
         _apiKey.Password = "";
         CloseMusic();

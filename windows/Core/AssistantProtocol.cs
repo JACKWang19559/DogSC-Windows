@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.IO.MemoryMappedFiles;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Unicode;
@@ -12,6 +13,41 @@ internal static class AssistantProtocol
     internal const int Limit = 2 * 1024 * 1024;
     internal static readonly JsonDocumentOptions Strict = new() { AllowDuplicateProperties = false, MaxDepth = 24 };
     internal static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.Create(UnicodeRanges.All) };
+
+    // This opt-in rendezvous lives only as long as the shared editor is open.
+    // A private editor uses its original capability-only channel instead.
+    private static string ActiveName()
+    {
+        var test = Environment.GetEnvironmentVariable("DOGSC_MCP_TEST_ID");
+        if (Guid.TryParseExact(test, "N", out var id)) return @"Local\DogSC-Test-" + id.ToString("N");
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        using var account = System.Security.Principal.WindowsIdentity.GetCurrent();
+        return @"Local\DogSC-Active-" + account.User!.Value;
+    }
+
+    internal static IDisposable Share(string session)
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        _ = PipeName(session);
+        var memory = MemoryMappedFile.CreateNew(ActiveName(), 32);
+        try
+        {
+            using var data = memory.CreateViewStream(0, 32, MemoryMappedFileAccess.Write);
+            data.Write(System.Text.Encoding.ASCII.GetBytes(session));
+            return memory;
+        }
+        catch { memory.Dispose(); throw; }
+    }
+
+    internal static string ReadActiveSession()
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        using var memory = MemoryMappedFile.OpenExisting(ActiveName(), MemoryMappedFileRights.Read);
+        using var data = memory.CreateViewStream(0, 32, MemoryMappedFileAccess.Read);
+        Span<byte> bytes = stackalloc byte[32];
+        data.ReadExactly(bytes);
+        return System.Text.Encoding.ASCII.GetString(bytes);
+    }
 
     // The pipe name reveals only a routing prefix, never the 96-bit credential.
     internal static string PipeName(string session)

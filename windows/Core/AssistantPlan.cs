@@ -11,23 +11,29 @@ public sealed class AssistantSnapshot
     internal ImmutableArray<Clip> Clips { get; }
     public double Duration { get; }
     public IReadOnlyList<Caption> Captions { get; }
+    /// <summary>Visible recording marker times on the edited timeline, in seconds.</summary>
+    public IReadOnlyList<double> Markers { get; }
     internal string Revision { get; } = Guid.NewGuid().ToString("N");
 
-    private AssistantSnapshot(Project project)
+    private AssistantSnapshot(Project project, IEnumerable<double> markerTimes)
     {
         _identity = project.EditIdentity;
         Clips = project.Clips.ToImmutableArray();
         Captions = project.Captions.ToImmutableArray();
         Duration = project.TimelineDuration;
+        Markers = markerTimes.Where(t => double.IsFinite(t) && t >= 0 && t < Duration)
+            .Order().ToImmutableArray();
     }
 
-    public static AssistantSnapshot Capture(Project project) => new(project);
+    public static AssistantSnapshot Capture(Project project) => new(project, []);
+    public static AssistantSnapshot Capture(Project project, IEnumerable<double> markerTimes) => new(project, markerTimes);
     public bool Matches(Project project) => ReferenceEquals(_identity, project.EditIdentity);
     internal bool SameEdit(AssistantSnapshot other) => ReferenceEquals(_identity, other._identity);
 
     internal object Timeline() => new
     {
         duration = Duration,
+        markers = Markers,
         clips = Clips.Select(c => new { duration = c.Duration, speed = c.Speed, freeze = c.IsFreeze }),
         captions = Captions.Select((c, i) => new { index = i, start = c.Start, end = c.End,
             text = c.Text, translation = c.Translation })

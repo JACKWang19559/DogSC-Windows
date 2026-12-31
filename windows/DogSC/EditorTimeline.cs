@@ -105,7 +105,7 @@ public sealed partial class EditorView
         actions.Children.Add(Tool(Symbol.Add,"添加素材",AddMedia));
         actions.Children.Add(Tool(Symbol.ZoomIn, "单击原画设置手动焦点  F", BeginTarget));
         actions.Children.Add(Rule());
-        var ai=Tool(Symbol.Favorite,"智能剪辑助手",()=>ToggleSide(Studio.Assistant),"AI 剪辑");
+        var ai=Tool(AssistantMark(15,Blue),"智能剪辑助手",()=>ToggleSide(Studio.Assistant),"AI 剪辑");
         ai.Background=Brush(0,0);ai.Foreground=Brush(Blue);
         actions.Children.Add(ai);
         _markerButtons.Children.Add(Rule());

@@ -115,29 +115,48 @@ public sealed partial class EditorView
     private StackPanel WindowDots()
     {
         var group = Row(0);
-        group.Margin = new Thickness(8,0,9,0);
+        group.Margin = new Thickness(0,0,7,0);
+        group.Children.Add(Rule());
         var circles = new List<Border>();
-        void Dot(string tip, Symbol icon, Action click)
+        (Button Button, FontIcon Icon) Dot(string id, string tip, Symbol icon, Action click)
         {
             var glyph = Glyph(icon,8);
             glyph.Opacity = 0;
             glyph.Foreground = Brush(Contrast);
             glyph.HorizontalAlignment = HorizontalAlignment.Center;
+            glyph.IsTextScaleFactorEnabled = false;
             var circle = new Border {Width=13,Height=13,CornerRadius=new CornerRadius(7),
                 Background=Brush(0xc2c3c5),Child=glyph};
             circles.Add(circle);
-            var button = new Button { Width=20,Height=30,Padding=new Thickness(0),Content=circle,
+            // Keep the small dots, but give each its own larger, non-overlapping hit area.
+            var button = new Button { Width=26,Height=36,MinWidth=0,MinHeight=0,Padding=new Thickness(0),Content=circle,
+                HorizontalContentAlignment=HorizontalAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center,
                 Background=Brush(0,0),BorderThickness = new Thickness(0) };
+            AutomationProperties.SetAutomationId(button,id);
             AutomationProperties.SetName(button,tip);
             ToolTipService.SetToolTip(button,tip);
             button.Click+=(_,_)=>click();
             group.Children.Add(button);
+            return (button,glyph);
         }
-        Dot("关闭剪辑台", Symbol.Cancel, () => PostMessageW(_hwnd,0x10,0,0));
-        Dot("最小化",Symbol.Remove,()=> ShowWindow(_hwnd,6));
-        Dot("最大化或还原",Symbol.FullScreen,Maximise);
+        Dot("MinimizeWindow","最小化",Symbol.Remove,()=> ShowWindow(_hwnd,6));
+        var maximize = Dot("MaximizeRestoreWindow","最大化",(Symbol)0xE922,Maximise);
+        Dot("CloseWindow","关闭剪辑台",Symbol.Cancel,()=> PostMessageW(_hwnd,0x10,0,0));
+        bool showingRestore = false;
+        void UpdateMaximize()
+        {
+            var isMaximized = IsZoomed(_hwnd);
+            if (showingRestore == isMaximized) return;
+            showingRestore = isMaximized;
+            var label = isMaximized ? "还原" : "最大化";
+            maximize.Icon.Glyph = char.ConvertFromUtf32(isMaximized ? 0xE923 : 0xE922);
+            AutomationProperties.SetName(maximize.Button,label);
+            ToolTipService.SetToolTip(maximize.Button,label);
+        }
+        SizeChanged+=(_,_)=>UpdateMaximize();
         void Hover(bool on)
         {
+            if (on) UpdateMaximize();
             foreach(var c in circles) { c.Background = Brush(on ? Blue : 0xc2c3c5u); c.Child.Opacity = on ? 1 : 0; }
         }
         group.PointerEntered+=(_,_)=>Hover(true);
@@ -148,10 +167,12 @@ public sealed partial class EditorView
     private Border Header()
     {
         Editors.Add(new(this));
-        var head = Columns(0,-1,0);
+        // Only the flexible middle column is handed to Window.SetTitleBar.
+        // Project actions, export actions and caption buttons remain client controls.
+        var head = Columns(0,-1,0,0);
         head.Height = 48;
         var left = Row(4);
-        left.Children.Add(WindowDots());
+        left.Margin = new Thickness(13,0,0,0);
         var home = Tool(Symbol.Home,"返回录制页并保存工程",Leave);
         home.Content = new Image { Source=new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri("ms-appx:///dog.png")), Width=18,Height=18 };
         left.Children.Add(home);
@@ -170,7 +191,7 @@ public sealed partial class EditorView
         TitleHandle = new Grid { Background=Brush(0,0), Children = { _status } };
         Place(head,TitleHandle,column:1);
         var right = Row(4);
-        right.Margin = new Thickness(0,0,12,0);
+        right.Margin = new Thickness(0,0,8,0);
         _presetButton.Background = Brush(0,0);
         _presetButton.Click+=(_,_)=>ScenePresets();
         _headerExtras.Children.Add(_presetButton);
@@ -189,6 +210,24 @@ public sealed partial class EditorView
         export.Height=32; export.Width=72; export.CornerRadius=new CornerRadius(10);
         right.Children.Add(export);
         Place(head,right,column:2);
+        Place(head,WindowDots(),column:3);
+        var optionsLabel = options.Content;
+        var optionsPadding = options.Padding;
+        var optionsGlyph = Glyph((Symbol)0xE945);
+        bool iconOnly = false;
+        head.SizeChanged += (_,e) =>
+        {
+            // Measure in the same logical units as the Viewbox-scaled toolbar.
+            var width = e.NewSize.Width;
+            var compact = width < 680;
+            if (compact != iconOnly)
+            {
+                iconOnly = compact;
+                options.Content = compact ? optionsGlyph : optionsLabel;
+                options.Padding = compact ? new Thickness(6,0,7,0) : optionsPadding;
+            }
+            _projectName.Visibility = width < 520 ? Visibility.Collapsed : Visibility.Visible;
+        };
         return new Border { Background=Brush(Surface),Child=head,BorderBrush=Brush(Divider),BorderThickness=new Thickness(0,0,0,1) };
     }
 
@@ -221,10 +260,9 @@ public sealed partial class EditorView
         var rail = new Grid();
         var list = new StackPanel { Margin=new Thickness(0,10,0,0),Spacing=7 };
         var bottom = new StackPanel { VerticalAlignment=VerticalAlignment.Bottom,Spacing=6,Margin=new Thickness(0,0,0,9) };
-        void Nav(Studio side, string text, Symbol icon, string hint)
+        void Nav(Studio side, string text, FrameworkElement glyph, string hint)
         {
             var group = new StackPanel { Spacing=4,HorizontalAlignment=HorizontalAlignment.Center };
-            var glyph = Glyph(icon,17);
             glyph.HorizontalAlignment=HorizontalAlignment.Center;
             var label = Label(text,10,Ink,true);
             label.HorizontalAlignment=HorizontalAlignment.Center;
@@ -239,11 +277,11 @@ public sealed partial class EditorView
             _railButtons.Add(side,button);
             list.Children.Add(button);
         }
-        Nav(Studio.Media,"素材",Symbol.Pictures,"素材面板");
-        Nav(Studio.Titles,"标题",Symbol.Font,"标题面板");
-        Nav(Studio.Captions,"字幕",Symbol.Caption,"字幕面板");
-        Nav(Studio.Audio,"配乐",Symbol.Audio,"配乐面板");
-        Nav(Studio.Assistant,"助手",Symbol.Favorite,"AI 剪辑面板");
+        Nav(Studio.Media,"素材",Glyph(Symbol.Pictures,17),"素材面板");
+        Nav(Studio.Titles,"标题",Glyph(Symbol.Font,17),"标题面板");
+        Nav(Studio.Captions,"字幕",Glyph(Symbol.Caption,17),"字幕面板");
+        Nav(Studio.Audio,"配乐",Glyph(Symbol.Audio,17),"配乐面板");
+        Nav(Studio.Assistant,"助手",AssistantMark(17,Ink),"AI 剪辑面板");
         var record=Tool((Symbol)0xE7C8,"显示或隐藏录制条",()=>ToggleRecorder?.Invoke());
         record.Foreground = Brush(Blue);
         record.HorizontalAlignment=HorizontalAlignment.Center;
@@ -265,6 +303,7 @@ public sealed partial class EditorView
             b.Background = active ? Brush(Tint) : Brush(0,0);
             var stack=(StackPanel)b.Content;
             b.Foreground = ((TextBlock)stack.Children[1]).Foreground = Brush(active ? Blue : Ink);
+            if(stack.Children[0] is Microsoft.UI.Xaml.Shapes.Path mark) mark.Stroke=b.Foreground;
             if(active)
             {
                 var t=(TranslateTransform)_indicator.RenderTransform;
@@ -283,7 +322,11 @@ public sealed partial class EditorView
         var body=new StackPanel {Spacing=8,MinWidth=305,Children={night,animations,snap,Line(),
             Hint("本软件使用了 MiSans 字体。英文字母与数字使用 Inter。"),
             Hint("空格  播放 / 暂停　　S  分割　　H  定格\nF  添加焦点　　B  框选遮挡　　D  删除\nCtrl+Z  撤销　　Ctrl+I  导入　　Ctrl+E  导出")}};
-        if(await AskAsync(Modal("体验设置",body,"完成")) != ContentDialogResult.Primary)return;
+        var settings = Modal("体验设置",body,"完成");
+        settings.SecondaryButtonText = "AI 设置";
+        var choice = await AskAsync(settings);
+        if (choice == ContentDialogResult.Secondary) { OpenAssistantSettings(); return; }
+        if (choice != ContentDialogResult.Primary) return;
         _animate=animations.IsChecked==true;
         _snap=snap.IsChecked==true;
         if((night.IsChecked==true)!=_dark)ChangeTheme();

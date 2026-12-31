@@ -4,6 +4,26 @@ using DogSC.Core;
 
 // Standalone regression suite. Generates only synthetic video and test tones, never captures the desktop.
 var ffmpeg = args.FirstOrDefault() ?? "ffmpeg";
+if (args is ["--cli-echo"])
+{
+    Console.InputEncoding = Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+    Console.Write(await Console.In.ReadToEndAsync());
+    return;
+}
+if (args is ["--cli-wait"]) { await Task.Delay(15000); return; }
+if (args is ["--detect-assistants"] or ["--live-codex-once"])
+{
+    await AssistantCliTests.ProbeAsync(args[0] == "--live-codex-once");
+    return;
+}
+if (args is ["--assistant"])
+{
+    var folder = Directory.CreateTempSubdirectory("DogSC-assistant-tests-");
+    try { await AssistantTests.RunAsync(folder.FullName); }
+    finally { folder.Delete(true); }
+    Console.WriteLine("PASS assistant tests");
+    return;
+}
 if (args.Contains("--sync")) { await SyncTest.Run(ffmpeg); return; }
 foreach (var (x,y,w,h) in new[] { (-1920,-80,1920,1080), (0,0,2880,1620), (120,100,640,480) })
 {

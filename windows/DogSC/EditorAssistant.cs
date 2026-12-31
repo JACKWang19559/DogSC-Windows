@@ -9,27 +9,52 @@ namespace DogSC;
 
 public sealed partial class EditorView
 {
-    private readonly ScrollViewer _aiScroll = new() { Visibility = Visibility.Collapsed };
+    private readonly ScrollViewer _aiScroll = new() { VerticalAlignment = VerticalAlignment.Bottom };
+    private readonly ScrollViewer _assistantSettings = new() { Visibility = Visibility.Collapsed };
+    private readonly StackPanel _assistantResult = new() { Spacing = 10, Margin = new Thickness(16,12,16,18),
+        Visibility = Visibility.Collapsed };
+    private readonly ScrollViewer _assistantReviewScroll = new() { Visibility = Visibility.Collapsed };
+    private readonly Border _assistantCompose = new();
     private readonly PasswordBox _apiKey = new() { PlaceholderText = "API 密钥（按需填写）", MaxLength = 8192 };
-    private readonly TextBlock _review = Hint("先预览建议，确认后才会修改工程。");
+    private readonly TextBlock _review = Hint("", Ink);
     private readonly StackPanel _confirm = Row(5);
     private readonly ToggleSwitch _mcpToggle = new() { OnContent = "已开启", OffContent = "已关闭" };
     private readonly Button _copySession = Tool(Symbol.Copy, "复制当前 MCP 会话配置", text: "复制配置");
     private AssistantPlan? _proposal;
     private AssistantBridge? _bridge;
 
-    private ScrollViewer AssistantPanel()
+    private AssistantSnapshot CaptureAssistantSnapshot() =>
+        AssistantSnapshot.Capture(_project, _flags.Select(marker => marker.Time));
+
+    private Grid AssistantPanel()
     {
-        var body = new StackPanel { Spacing = 9, Margin = new Thickness(14,10,14,16) };
-        body.Children.Add(Pair(Label("AI 剪辑", 15, Ink, true),
-            Tool(Symbol.Cancel, "收起 AI 剪辑面板", () => ShowSide(Studio.None))));
+        var panel = new Grid();
+        panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        panel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        panel.Children.Add(AssistantHeader());
+        Grid.SetRow(_aiScroll, 1);
+        Grid.SetRow(_assistantReviewScroll, 1);
+        Grid.SetRow(_assistantSettings, 1);
+        _aiScroll.Content = AssistantWelcome();
+        panel.Children.Add(_aiScroll);
+        _assistantReviewScroll.Content = _assistantResult;
+        _assistantResult.Children.Add(Pair(Label("剪辑建议", 15, Ink, true),
+            Tool(Symbol.Cancel, "返回助手首页", () => ShowAssistantPage(_aiScroll))));
         _review.IsTextSelectionEnabled = true;
-        var review = new ScrollViewer { Content = _review, MaxHeight = 188, Padding = new Thickness(10) };
-        body.Children.Add(new Border { Child = review, Background = Brush(0x242c3b), CornerRadius = new CornerRadius(6) });
+        _assistantResult.Children.Add(new Border { Child = _review, Background = Brush(Tint),
+            Padding = new Thickness(12), CornerRadius = new CornerRadius(10) });
         _confirm.Children.Add(Tool(Symbol.Accept, "应用剪辑建议", ApplyProposal, "应用建议", true));
         _confirm.Children.Add(Tool(Symbol.Clear, "放弃剪辑建议", () => ClearProposal("已放弃建议，工程未修改。"), "放弃"));
         _confirm.Visibility = Visibility.Collapsed;
-        body.Children.Add(_confirm);
+        _assistantResult.Children.Add(_confirm);
+        panel.Children.Add(_assistantReviewScroll);
+        BuildAssistantComposer();
+        Grid.SetRow(_assistantCompose, 2);
+        panel.Children.Add(_assistantCompose);
+        var body = new StackPanel { Spacing = 9, Margin = new Thickness(14,10,14,16) };
+        body.Children.Add(Pair(Label("更多助手设置", 15, Ink, true),
+            Tool(Symbol.Cancel, "返回助手", () => ShowAssistantPage(_aiScroll))));
         body.Children.Add(Line());
         body.Children.Add(Label("本地规则", 14, Ink, true));
         var trim = new CheckBox { Content = "裁掉首尾无字幕部分", IsChecked = true };
@@ -46,7 +71,7 @@ public sealed partial class EditorView
             StopPlayback();
             try
             {
-                PreviewProposal(AssistantService.Suggest(AssistantSnapshot.Capture(_project),
+                PreviewProposal(AssistantService.Suggest(CaptureAssistantSnapshot(),
                     double.IsFinite(pad.Value) ? pad.Value : .25, trim.IsChecked == true, repeats.IsChecked == true));
             }
             catch (Exception ex) { ClearProposal(ex.Message, true); }
@@ -85,7 +110,7 @@ public sealed partial class EditorView
                 {
                     _progress.IsIndeterminate = true;
                     _percent.Text = "";
-                    var plan = await AssistantService.RequestAsync(AssistantSnapshot.Capture(_project),
+                    var plan = await AssistantService.RequestAsync(CaptureAssistantSnapshot(),
                         instruction.Text, endpoint.Text, model.Text, _apiKey.Password, translate.IsChecked == true, token);
                     token.ThrowIfCancellationRequested();
                     if (!_disposed) PreviewProposal(plan);
@@ -102,8 +127,18 @@ public sealed partial class EditorView
         body.Children.Add(Pair(Label("MCP", 14, Ink, true), _mcpToggle));
         body.Children.Add(Hint("允许持有本次配置的本机客户端读取时间线和字幕、提交建议。关闭后配置失效。"));
         body.Children.Add(_copySession);
-        _aiScroll.Content = body;
-        return _aiScroll;
+        _assistantSettings.Content = body;
+        panel.Children.Add(_assistantSettings);
+        return panel;
+    }
+
+    private void ShowAssistantPage(ScrollViewer page)
+    {
+        foreach (var item in new[] { _aiScroll, _assistantSettings, _assistantReviewScroll })
+            item.Visibility = item == page ? Visibility.Visible : Visibility.Collapsed;
+        _assistantResult.Visibility = _assistantReviewScroll.Visibility;
+        _assistantCompose.Visibility = page == _assistantSettings ? Visibility.Collapsed : Visibility.Visible;
+        page.ChangeView(null, 0, null, true);
     }
 
     private void ClearProposal(string message, bool error = false)
@@ -111,8 +146,8 @@ public sealed partial class EditorView
         _proposal = null;
         _confirm.Visibility = Visibility.Collapsed;
         _review.Text = message;
-        _review.Foreground = Brush(error ? 0xff968bu : Muted);
-        _aiScroll.ChangeView(null, 0, null, true);
+        _review.Foreground = Brush(error ? 0xcf5050u : Ink);
+        ShowAssistantPage(_assistantReviewScroll);
     }
 
     private void PreviewProposal(AssistantPlan plan)
@@ -167,6 +202,8 @@ public sealed partial class EditorView
 
     private void ConfigureBridge()
     {
+        _activeProject?.Dispose();
+        _activeProject = null;
         _bridge?.Dispose();
         _bridge = null;
         _copySession.IsEnabled = false;
@@ -176,7 +213,7 @@ public sealed partial class EditorView
             if (!File.Exists(ClientPath)) throw new FileNotFoundException("找不到 mcp 目录下的 DogSC.Mcp.exe。");
             AssistantBridge? owner = null;
             _bridge = owner = new AssistantBridge(
-                token => WithEditor(owner, token, () => AssistantSnapshot.Capture(_project)),
+                token => WithEditor(owner, token, CaptureAssistantSnapshot),
                 (plan, token) => WithEditor(owner, token, () =>
                 {
                     if (_proposal != null || !plan.Snapshot.Matches(_project)) return false;

@@ -79,15 +79,17 @@ public sealed partial class EditorView
         finally { IsBusy = false; }
     }
 
-    private async void Recognize()
+    private void Recognize() => Recognize(false);
+
+    private async void Recognize(bool bilingual)
     {
         var body = new StackPanel { Spacing = 9, MinWidth = 310 };
         var language = new ComboBox { Header = "录音语言", HorizontalAlignment = HorizontalAlignment.Stretch };
         string[] codes = ["auto", "zh", "en", "ja", "ko", "fr", "de", "es", "ru", "pt", "it"];
         foreach (var name in new[] { "自动检测", "中文", "英语", "日语", "韩语", "法语", "德语", "西班牙语", "俄语", "葡萄牙语", "意大利语" })
             language.Items.Add(name);
-        language.SelectedIndex = 0;
-        var english = new CheckBox { Content = "同时生成英文译文" };
+        language.SelectedIndex = bilingual ? 1 : 0;
+        var english = new CheckBox { Content = "同时生成英文译文", IsChecked = bilingual };
         language.SelectionChanged += (_, _) => english.IsEnabled = language.SelectedIndex != 2;
         body.Children.Add(language);
         body.Children.Add(english);

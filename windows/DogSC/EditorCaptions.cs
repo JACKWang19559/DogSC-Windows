@@ -105,6 +105,7 @@ public sealed partial class EditorView
             if (key==side) Reveal(section);
         }
         UpdateRail(side);
+        if (side == Studio.Assistant && _assistantScan == null) _ = RefreshAssistantsAsync();
         if (side==Studio.Captions) { _titleIndex=-1; SwitchInspector("字幕"); }
         else if (_inspectorName=="字幕") SwitchInspector("画布");
         if (side != Studio.None) _showOnNarrow = false;
@@ -114,6 +115,7 @@ public sealed partial class EditorView
 
     private void RefreshStudio()
     {
+        if (_studio == Studio.Assistant) UpdateAssistantContext();
         if (_proposal != null && !_proposal.Snapshot.Matches(_project)) ClearProposal("工程已变化，请重新生成建议。");
         RefreshTitles();
         if (_studio==Studio.Media) RefreshMedia();
