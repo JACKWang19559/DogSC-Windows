@@ -112,26 +112,24 @@ public sealed partial class EditorView
     [DllImport("user32.dll")] private static extern bool PostMessageW(nint hwnd, uint msg, nint wp, nint lp);
     private void Maximise() => ShowWindow(_hwnd, IsZoomed(_hwnd) ? 9 : 3);
 
-    private StackPanel WindowDots()
+    private StackPanel WindowCaptionButtons()
     {
         var group = Row(0);
-        group.Margin = new Thickness(0,0,7,0);
-        group.Children.Add(Rule());
-        var circles = new List<Border>();
-        (Button Button, FontIcon Icon) Dot(string id, string tip, Symbol icon, Action click)
+        // Fill the title bar, including its top and right edges. The Viewbox can
+        // shrink to 86%, so keep at least 46 logical pixels of width per target.
+        (Button Button, FontIcon Icon) CaptionButton(string id, string tip, int icon, Action click, bool close = false)
         {
-            var glyph = Glyph(icon,8);
-            glyph.Opacity = 0;
-            glyph.Foreground = Brush(Contrast);
+            var glyph = Glyph((Symbol)icon,14);
             glyph.HorizontalAlignment = HorizontalAlignment.Center;
             glyph.IsTextScaleFactorEnabled = false;
-            var circle = new Border {Width=13,Height=13,CornerRadius=new CornerRadius(7),
-                Background=Brush(0xc2c3c5),Child=glyph};
-            circles.Add(circle);
-            // Keep the small dots, but give each its own larger, non-overlapping hit area.
-            var button = new Button { Width=26,Height=36,MinWidth=0,MinHeight=0,Padding=new Thickness(0),Content=circle,
+            var button = new Button { Width=54, Height=48, MinWidth=0, MinHeight=0, Padding=new Thickness(0), Content=glyph,
                 HorizontalContentAlignment=HorizontalAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center,
-                Background=Brush(0,0),BorderThickness = new Thickness(0) };
+                Background=Brush(0,0), Foreground=Brush(Ink), BorderThickness=new Thickness(0), CornerRadius=new CornerRadius(0) };
+            var activeInk = close ? new SolidColorBrush(Microsoft.UI.Colors.White) : Brush(Ink);
+            button.Resources["ButtonBackgroundPointerOver"] = close ? Brush(0xc42b1c) : Brush(Ink,17);
+            button.Resources["ButtonBackgroundPressed"] = close ? Brush(0xa32114) : Brush(Ink,31);
+            button.Resources["ButtonForegroundPointerOver"] = activeInk;
+            button.Resources["ButtonForegroundPressed"] = activeInk;
             AutomationProperties.SetAutomationId(button,id);
             AutomationProperties.SetName(button,tip);
             ToolTipService.SetToolTip(button,tip);
@@ -139,9 +137,9 @@ public sealed partial class EditorView
             group.Children.Add(button);
             return (button,glyph);
         }
-        Dot("MinimizeWindow","最小化",Symbol.Remove,()=> ShowWindow(_hwnd,6));
-        var maximize = Dot("MaximizeRestoreWindow","最大化",(Symbol)0xE922,Maximise);
-        Dot("CloseWindow","关闭剪辑台",Symbol.Cancel,()=> PostMessageW(_hwnd,0x10,0,0));
+        CaptionButton("MinimizeWindow","最小化",0xE921,()=> ShowWindow(_hwnd,6));
+        var maximize = CaptionButton("MaximizeRestoreWindow","最大化",0xE922,Maximise);
+        CaptionButton("CloseWindow","关闭剪辑台",0xE8BB,()=> PostMessageW(_hwnd,0x10,0,0),close:true);
         bool showingRestore = false;
         void UpdateMaximize()
         {
@@ -153,14 +151,9 @@ public sealed partial class EditorView
             AutomationProperties.SetName(maximize.Button,label);
             ToolTipService.SetToolTip(maximize.Button,label);
         }
+        group.Loaded+=(_,_)=>UpdateMaximize();
         SizeChanged+=(_,_)=>UpdateMaximize();
-        void Hover(bool on)
-        {
-            if (on) UpdateMaximize();
-            foreach(var c in circles) { c.Background = Brush(on ? Blue : 0xc2c3c5u); c.Child.Opacity = on ? 1 : 0; }
-        }
-        group.PointerEntered+=(_,_)=>Hover(true);
-        group.PointerExited+=(_,_)=>Hover(false);
+        maximize.Button.PointerEntered+=(_,_)=>UpdateMaximize();
         return group;
     }
 
@@ -210,7 +203,7 @@ public sealed partial class EditorView
         export.Height=32; export.Width=72; export.CornerRadius=new CornerRadius(10);
         right.Children.Add(export);
         Place(head,right,column:2);
-        Place(head,WindowDots(),column:3);
+        Place(head,WindowCaptionButtons(),column:3);
         var optionsLabel = options.Content;
         var optionsPadding = options.Padding;
         var optionsGlyph = Glyph((Symbol)0xE945);
@@ -219,14 +212,14 @@ public sealed partial class EditorView
         {
             // Measure in the same logical units as the Viewbox-scaled toolbar.
             var width = e.NewSize.Width;
-            var compact = width < 680;
+            var compact = width < 760;
             if (compact != iconOnly)
             {
                 iconOnly = compact;
                 options.Content = compact ? optionsGlyph : optionsLabel;
                 options.Padding = compact ? new Thickness(6,0,7,0) : optionsPadding;
             }
-            _projectName.Visibility = width < 520 ? Visibility.Collapsed : Visibility.Visible;
+            _projectName.Visibility = width < 600 ? Visibility.Collapsed : Visibility.Visible;
         };
         return new Border { Background=Brush(Surface),Child=head,BorderBrush=Brush(Divider),BorderThickness=new Thickness(0,0,0,1) };
     }

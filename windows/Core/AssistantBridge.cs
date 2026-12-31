@@ -15,6 +15,7 @@ public sealed class AssistantBridge : IDisposable
     private readonly NamedPipeServerStream _server;
     private readonly Task _running;
     private AssistantSnapshot? _last;
+    internal bool ApplyOnCompletion { get; init; }
     private bool _disposed;
 
     public IDisposable ShareWithLocalClients() => AssistantProtocol.Share(Session);
@@ -86,7 +87,9 @@ public sealed class AssistantBridge : IDisposable
                 if (!current.SameEdit(_last) || !await _stage(plan, token).WaitAsync(token).ConfigureAwait(false))
                     throw new InvalidDataException("工程已修改或正忙，请重新读取时间线。");
                 _last = null;
-                return new { staged = true, applied = false, message = "等待用户在编辑器预览并确认。" };
+                return new { staged = true, applied = false, message = ApplyOnCompletion
+                    ? "本轮修改已暂存，正常结束后由编辑器一次应用。请结束本轮。"
+                    : "等待用户在编辑器预览并确认。" };
             default: throw new InvalidDataException("不支持的工具。");
         }
     }

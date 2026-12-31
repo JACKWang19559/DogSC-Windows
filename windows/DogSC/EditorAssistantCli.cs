@@ -32,6 +32,8 @@ public sealed partial class EditorView
         Padding = new Thickness(4,3,4,1), Background = Brush(0,0), Foreground = Brush(Ink)
     };
     private bool _translationOnly;
+    private AssistantProvider? _directProvider;
+    private readonly StackPanel _directNotice = new() { Visibility = Visibility.Collapsed };
 
     private FrameworkElement AssistantWelcome()
     {
@@ -43,7 +45,7 @@ public sealed partial class EditorView
         });
         body.Children.Add(Label("想怎么改这段视频？", 17, Ink, true));
         body.Children.Add(_assistantContext);
-        body.Children.Add(Hint("发送要求、字幕和时间线给所选助手。先预览建议，确认后再应用。"));
+        body.Children.Add(Hint("将要求、字幕和时间线发给助手。默认先预览，也可点「＋」选择本轮直接剪辑。"));
         body.Children.Add(Line());
         var actions = new StackPanel { Spacing = 2 };
         void Shortcut(FrameworkElement icon, string title, Action action)
@@ -125,6 +127,9 @@ public sealed partial class EditorView
             await SendToAssistantAsync();
         };
         AutomationProperties.SetName(_assistantInstruction, "本机助手剪辑要求");
+        _directNotice.Children.Add(Pair(Label("本轮直接剪辑 · 可撤销",12,Blue,true),
+            Tool(Symbol.Cancel, "取消直接剪辑，改为预览", () => { _directProvider = null; UpdateSendButton(); })));
+        column.Children.Add(_directNotice);
         BuildAttachmentRow(column);
         column.Children.Add(_assistantInstruction);
         var controls = Columns(30,-1,30);
@@ -169,6 +174,17 @@ public sealed partial class EditorView
             menu.Items.Add(item);
         }
         Option("添加截图", PickAssistantImage);
+        if (_directProvider != null)
+            Option("本轮改为先预览", () => { _directProvider = null; UpdateSendButton(); });
+        else if (!_translationOnly && ActiveAssistant is { CanSend: true,
+                     Provider: AssistantProvider.Codex or AssistantProvider.Claude } tool)
+            Option("本轮直接剪辑", () =>
+            {
+                if (IsBusy || _disposed || ActiveAssistant?.Provider != tool.Provider) return;
+                _directProvider = tool.Provider;
+                UpdateSendButton();
+                Status("本轮发送后将直接应用剪切和字幕修改，可一次撤销。");
+            });
         Option("AI 设置", OpenAssistantSettings);
         Option(_translationOnly ? "恢复剪辑模式" : "只翻译字幕", () =>
             SetAssistantDraft(_translationOnly ? "" : "英语", !_translationOnly));
@@ -196,7 +212,10 @@ public sealed partial class EditorView
         _assistantSend.Background = ready ? Brush(Blue) : Brush(0,0);
         _assistantSend.Content = Glyph(Symbol.Up, 14);
         _assistantSend.Foreground = ready ? Brush(Contrast) : Brush(Muted);
-        var tip = _translationOnly ? "翻译字幕" : "发送并预览建议";
+        if (_translationOnly || ActiveAssistant?.Provider != _directProvider) _directProvider = null;
+        _directNotice.Visibility = _directProvider == null ? Visibility.Collapsed : Visibility.Visible;
+        AutomationProperties.SetName(_assistantSend, _directProvider == null ? "发送给所选助手并预览建议" : "发送并直接剪辑本轮");
+        var tip = _translationOnly ? "翻译字幕" : _directProvider == null ? "发送并预览建议" : "发送并直接剪辑本轮";
         ToolTipService.SetToolTip(_assistantSend, tip + "  Ctrl+Enter · 使用所选工具的账号或计费配置");
         UpdateAttachmentRow();
     }
@@ -301,24 +320,30 @@ public sealed partial class EditorView
         var effort = SelectedAssistantEffort;
         var translate = _translationOnly;
         var image = _assistantImage;
-        ClearProposal($"等待 {tool.Name} 返回建议…");
-        await RunMediaOperation(false, title: "生成剪辑建议", detail: $"{tool.Name} 正在处理字幕和时间线",
+        bool direct = !translate && _directProvider == tool.Provider;
+        _directProvider = null;
+        UpdateSendButton();
+        string waiting = direct ? $"等待 {tool.Name} 提交本轮剪辑…" : $"等待 {tool.Name} 返回建议…";
+        ClearProposal(waiting);
+        await RunMediaOperation(false, title: direct ? "直接剪辑" : "生成剪辑建议",
+            detail: $"{tool.Name} 正在处理字幕和时间线",
             job: async (_, token) =>
             {
                 _progress.IsIndeterminate = true;
                 _percent.Text = "";
                 var plan = await AssistantCli.RequestAsync(CaptureAssistantSnapshot(), instruction,
-                    tool, model, effort, translate, token, image);
+                    tool, model, effort, translate, token, image, direct ? ClientPath : null);
                 token.ThrowIfCancellationRequested();
                 if (_disposed) return;
+                if (direct) ApplyAssistantEdit(plan);
+                else PreviewProposal(plan);
                 _assistantImage = null;
                 _translationOnly = false;
                 _assistantInstruction.Text = "";
                 _assistantInstruction.PlaceholderText = "描述你想要的修改，Ctrl+V 粘贴截图…";
                 UpdateSendButton();
                 SaveAssistantTurn(instruction, plan, translate);
-                PreviewProposal(plan);
             });
-        if (!_disposed && _review.Text == $"等待 {tool.Name} 返回建议…") ClearProposal(_status.Text, true);
+        if (!_disposed && _review.Text == waiting) ClearProposal(_status.Text, true);
     }
 }

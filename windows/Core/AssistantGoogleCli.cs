@@ -55,14 +55,32 @@ public static partial class AssistantCli
         return GoogleResponse(tool, result.Output);
     }
 
-    // agy has no per-run switch to prevent globally configured servers and hooks from
-    // starting. Check presence only; never read their contents or the CLI's login data.
+    // agy cannot suppress global servers and hooks per request. Disconnecting DogSC
+    // leaves an empty mcpServers object; allow only that exact shape or no file.
+    private static bool NoAntigravityServers(string path)
+    {
+        try
+        {
+            using var file = File.OpenRead(path);
+            if (file.Length is 0 or > 4096) return false;
+            using var json = JsonDocument.Parse(file);
+            if (json.RootElement.ValueKind != JsonValueKind.Object) return false;
+            var fields = json.RootElement.EnumerateObject();
+            return fields.MoveNext() && fields.Current.NameEquals("mcpServers") &&
+                fields.Current.Value.ValueKind == JsonValueKind.Object &&
+                !fields.Current.Value.EnumerateObject().Any() && !fields.MoveNext();
+        }
+        catch (FileNotFoundException) { return true; }
+        catch (DirectoryNotFoundException) { return true; }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { return false; }
+    }
+
     internal static void CheckAntigravityConfig(string home)
     {
         if (string.IsNullOrWhiteSpace(home)) throw new IOException("无法确认 Antigravity CLI 的配置目录。");
         var config = Path.Combine(home, ".gemini", "config");
         var plugins = Path.Combine(config, "plugins");
-        if (File.Exists(Path.Combine(config, "mcp_config.json")) || File.Exists(Path.Combine(config, "hooks.json")) ||
+        if (!NoAntigravityServers(Path.Combine(config, "mcp_config.json")) || File.Exists(Path.Combine(config, "hooks.json")) ||
             (Directory.Exists(plugins) && Directory.EnumerateFileSystemEntries(plugins).Any()))
             throw new IOException("Antigravity CLI 存在全局 MCP、钩子或插件配置。无法隔离这些工具，请切换助手。");
     }

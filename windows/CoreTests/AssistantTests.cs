@@ -72,6 +72,7 @@ internal static class AssistantTests
         Console.WriteLine("PASS offline suggestions, local mock chat completions, translation, proposal rejection and undo");
         if (Environment.GetEnvironmentVariable("DOGSC_TEST_MCP") is { Length: > 0 } path)
         {
+            await AssistantEditTurnTests.VerifyAsync(path, p);
             await TestMcp(path, p);
             var original = Environment.GetEnvironmentVariable("DOGSC_MCP_TEST_ID");
             try

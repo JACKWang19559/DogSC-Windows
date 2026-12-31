@@ -4,6 +4,12 @@ using DogSC.Core;
 
 // Standalone regression suite. Generates only synthetic video and test tones, never captures the desktop.
 var ffmpeg = args.FirstOrDefault() ?? "ffmpeg";
+if (args.Length > 1 && args[0] is "exec" or "--print" &&
+    Environment.GetEnvironmentVariable("DOGSC_MCP_SESSION") is { Length: 32 })
+{
+    await AssistantEditTurnTests.RunFixtureAsync(args);
+    return;
+}
 if (args is ["--cli-echo"])
 {
     Console.InputEncoding = Console.OutputEncoding = new System.Text.UTF8Encoding(false);

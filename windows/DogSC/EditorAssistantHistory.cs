@@ -36,6 +36,7 @@ public sealed partial class EditorView
                     if (_currentTurn == item && _proposal != null)
                     { ShowAssistantPage(_assistantReviewScroll); return; }
                     if (_proposal != null) { Status("请先应用或放弃当前建议。"); return; }
+                    _directProvider = null;
                     _currentTurn = item;
                     _thread.Text = TurnTitle(item);
                     ClearProposal(item.Prompt + "\n\n" + item.Result);
@@ -105,6 +106,7 @@ public sealed partial class EditorView
     private void ResetAssistantThread()
     {
         if (IsBusy || _disposed) return;
+        _directProvider = null;
         _currentTurn = null;
         _thread.Text = "新对话";
         _newThread.IsEnabled = false;

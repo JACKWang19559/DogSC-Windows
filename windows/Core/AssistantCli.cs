@@ -43,9 +43,14 @@ public static partial class AssistantCli
 {
     // Run the selected installed program directly. User text is never part of a shell command,
     // filename, or process argument. The provider retains control of its own authentication.
-    internal static async Task<(int ExitCode, string Output, string Error)> RunAsync(
+    internal static Task<(int ExitCode, string Output, string Error)> RunAsync(
         AssistantTool tool, IEnumerable<string> args, string? input, string workDir,
-        TimeSpan timeout, CancellationToken token)
+        TimeSpan timeout, CancellationToken token) =>
+        RunProcessAsync(tool, args, input, workDir, timeout, token, null);
+
+    private static async Task<(int ExitCode, string Output, string Error)> RunProcessAsync(
+        AssistantTool tool, IEnumerable<string> args, string? input, string workDir,
+        TimeSpan timeout, CancellationToken token, string? turn)
     {
         token.ThrowIfCancellationRequested();
         if (tool.Executable is null || !Path.IsPathFullyQualified(tool.Executable) ||
@@ -67,6 +72,8 @@ public static partial class AssistantCli
             "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_THREAD_ID",
             "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "GOOGLE_GEMINI_BASE_URL", "NODE_OPTIONS" })
             start.Environment.Remove(key);
+        start.Environment.Remove("DOGSC_MCP_SESSION");
+        if (turn != null) start.Environment["DOGSC_MCP_SESSION"] = turn;
         start.Environment["NO_COLOR"] = "1";
         using var process = new Process { StartInfo = start };
         try { process.Start(); }
@@ -199,7 +206,7 @@ public static partial class AssistantCli
 
     public static async Task<AssistantPlan> RequestAsync(AssistantSnapshot snapshot, string instruction,
         AssistantTool tool, string? model, string? effort, bool translate, CancellationToken token,
-        byte[]? screenshot = null)
+        byte[]? screenshot = null, string? directEditor = null)
     {
         token.ThrowIfCancellationRequested();
         if (!tool.CanSend) throw new InvalidOperationException($"请先用账号登录 {tool.Name}，然后重新检测。");
@@ -208,8 +215,23 @@ public static partial class AssistantCli
         model = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
         if (model != null && !Regex.IsMatch(model, @"\A[a-zA-Z0-9][a-zA-Z0-9_./:+@-]{0,127}\z"))
             throw new ArgumentException("模型名称无效，请选择默认模型或填写模型 ID。");
-        var (system, task) = AssistantService.Prompt(snapshot, instruction, translate);
-        string prompt = system + "\n只根据以下数据作答。不要调用工具、访问文件或访问网络。\n" + task;
+        string prompt;
+        if (directEditor != null)
+        {
+            if (translate || tool.Provider is not (AssistantProvider.Codex or AssistantProvider.Claude))
+                throw new InvalidOperationException("请使用 Codex 或 Claude Code 直接剪辑，翻译请先预览。");
+            if (!Path.IsPathFullyQualified(directEditor) || !File.Exists(directEditor) ||
+                !Path.GetFileName(directEditor).Equals("DogSC.Mcp.exe", StringComparison.OrdinalIgnoreCase))
+                throw new FileNotFoundException("找不到本轮剪辑工具，请重新安装 DogSC。");
+            if (string.IsNullOrWhiteSpace(instruction) || instruction.Length > 8192)
+                throw new ArgumentException("请输入不超过 8192 个字符的剪辑要求。");
+            prompt = TurnBriefing + "\n用户要求\n" + instruction;
+        }
+        else
+        {
+            var (system, task) = AssistantService.Prompt(snapshot, instruction, translate);
+            prompt = system + "\n只根据以下数据作答。不要调用工具、访问文件或访问网络。\n" + task;
+        }
         if (Encoding.UTF8.GetByteCount(prompt) > AssistantProtocol.Limit)
             throw new InvalidOperationException("字幕和时间线过长，请分段处理。");
         var dir = Directory.CreateTempSubdirectory("DogSC-assistant-");
@@ -227,6 +249,9 @@ public static partial class AssistantCli
                     await File.WriteAllBytesAsync(path, screenshot, token).ConfigureAwait(false);
                     args.InsertRange(args.Count - 1, ["--image", path]);
                 }
+                if (directEditor != null)
+                    return await EditTurnAsync(snapshot, tool, args, prompt, dir.FullName, directEditor, token)
+                        .ConfigureAwait(false);
                 var result = await RunAsync(tool, args, prompt, dir.FullName, TimeSpan.FromMinutes(10), token)
                     .ConfigureAwait(false);
                 if (result.ExitCode != 0) throw CliFailure(tool, result.Error + "\n" + result.Output);

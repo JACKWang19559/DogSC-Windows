@@ -50,7 +50,7 @@ internal static class AssistantConnectionTests
         }
 
         var connections = new AssistantConnections(launcher, root) { ClientCommand = Simulate };
-        Check(Enum.GetValues<AssistantClient>().All(c => !connections.IsConnected(c)) && calls == 0 &&
+        Check(Enum.GetValues<AssistantClient>().All(c => !connections.IsConnected(c) && !connections.HasSkill(c)) && calls == 0 &&
             Directory.GetDirectories(root).Length == 1, "read-only initial status");
         File.WriteAllText(claude, claudeStart);
         Directory.CreateDirectory(Path.GetDirectoryName(codex)!);
@@ -62,8 +62,26 @@ internal static class AssistantConnectionTests
         var original = File.ReadAllBytes(open);
         foreach (var client in Enum.GetValues<AssistantClient>())
         {
+            string? folder = client switch
+            {
+                AssistantClient.Claude => ".claude",
+                AssistantClient.Codex => ".codex",
+                AssistantClient.Antigravity => ".gemini/antigravity-cli",
+                _ => null
+            };
+            var skill = Path.Combine(root, folder ?? ".config/opencode", "skills", "dogsc-editor", "SKILL.md");
             await connections.SetConnectedAsync(client, true);
-            Check(new AssistantConnections(launcher, root).IsConnected(client), "persisted " + client);
+            var reopened = new AssistantConnections(launcher, root);
+            Check(reopened.IsConnected(client), "persisted " + client);
+            Check(reopened.SupportsSkill(client) == (folder != null) && reopened.HasSkill(client) == (folder != null) &&
+                File.Exists(skill) == (folder != null), "client-specific skill " + client);
+            if (folder != null)
+            {
+                var instructions = File.ReadAllText(skill);
+                Check(instructions.StartsWith("---\nname: dogsc-editor\n") && instructions.Contains("dogsc_timeline") &&
+                    instructions.Contains("dogsc_propose_edit") && instructions.Contains("应用建议") &&
+                    !instructions.Contains(root) && !instructions.Contains("DOGSC_MCP_SESSION"), "Windows skill content");
+            }
             await connections.SetConnectedAsync(client, true);
             if (client is AssistantClient.OpenCode or AssistantClient.Antigravity)
             {
@@ -72,7 +90,7 @@ internal static class AssistantConnectionTests
                     "persistent launcher only");
             }
             await connections.SetConnectedAsync(client, false);
-            Check(!connections.IsConnected(client), "removed " + client);
+            Check(!connections.IsConnected(client) && !File.Exists(skill), "removed " + client);
             await connections.SetConnectedAsync(client, false);
         }
         Check(calls == 4 && File.ReadAllText(codex) == toml && File.ReadAllText(claude) == claudeStart,
@@ -118,5 +136,6 @@ internal static class AssistantConnectionTests
         }
         catch (OperationCanceledException) { }
         Check(!connections.IsConnected(AssistantClient.OpenCode) && calls == 4, "cancellation leaves config alone");
+        await AssistantConnectionSkillTests.RunAsync(dir);
     }
 }

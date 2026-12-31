@@ -79,7 +79,23 @@ internal static class AssistantGoogleCliTests
         {
             AssistantCli.CheckAntigravityConfig(home.FullName);
             var config = home.CreateSubdirectory(".gemini/config");
-            File.WriteAllText(Path.Combine(config.FullName, "mcp_config.json"), "{}");
+            var mcp = Path.Combine(config.FullName, "mcp_config.json");
+            foreach (var invalid in new[] {
+                "", "{}", "[]", """{"mcpServers":""", """{"mcpServers":null}""", """{"mcpServers":[]}""",
+                """{"mcpServers":{},}""", """{"mcpServers":{},"extra":false}""",
+                """{"mcpServers":{},"mcpServers":{}}""",
+                """{"mcpServers":{"dogsc":{"command":"secret-marker"}},"mcpServers":{}}""",
+                """{"mcpServers":{"other":{"command":"secret-marker"}}}"""
+            })
+            {
+                File.WriteAllText(mcp, invalid);
+                Reject(() => AssistantCli.CheckAntigravityConfig(home.FullName));
+            }
+            File.WriteAllText(mcp, """{"mcpServers":{}}""");
+            AssistantCli.CheckAntigravityConfig(home.FullName);
+            File.WriteAllText(mcp, "{\r\n  \"mcpServers\": { }\r\n}", new System.Text.UTF8Encoding(true));
+            AssistantCli.CheckAntigravityConfig(home.FullName);
+            File.WriteAllText(Path.Combine(config.FullName, "hooks.json"), "{}");
             Reject(() => AssistantCli.CheckAntigravityConfig(home.FullName));
         }
         finally { home.Delete(true); }

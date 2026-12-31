@@ -18,6 +18,10 @@ public sealed partial class EditorView
     private readonly PasswordBox _apiKey = new() { PlaceholderText = "API 密钥（按需填写）", MaxLength = 8192 };
     private readonly TextBlock _review = Hint("", Ink);
     private readonly StackPanel _confirm = Row(5);
+    private readonly StackPanel _afterEdit = Row(5);
+    private readonly TextBlock _reviewTitle = Label("剪辑建议", 15, Ink, true);
+    private AssistantSnapshot? _appliedEdit;
+    private double _appliedStart;
     private readonly ToggleSwitch _mcpToggle = new() { OnContent = "已开启", OffContent = "已关闭" };
     private readonly Button _copySession = Tool(Symbol.Copy, "复制当前 MCP 会话配置", text: "复制配置");
     private AssistantPlan? _proposal;
@@ -39,7 +43,7 @@ public sealed partial class EditorView
         _aiScroll.Content = AssistantWelcome();
         panel.Children.Add(_aiScroll);
         _assistantReviewScroll.Content = _assistantResult;
-        _assistantResult.Children.Add(Pair(Label("剪辑建议", 15, Ink, true),
+        _assistantResult.Children.Add(Pair(_reviewTitle,
             Tool(Symbol.Cancel, "返回助手首页", () => ShowAssistantPage(_aiScroll))));
         _review.IsTextSelectionEnabled = true;
         _assistantResult.Children.Add(new Border { Child = _review, Background = Brush(Tint),
@@ -48,6 +52,10 @@ public sealed partial class EditorView
         _confirm.Children.Add(Tool(Symbol.Clear, "放弃剪辑建议", () => ClearProposal("已放弃建议，工程未修改。"), "放弃"));
         _confirm.Visibility = Visibility.Collapsed;
         _assistantResult.Children.Add(_confirm);
+        _afterEdit.Children.Add(Tool(Symbol.Play, "预览本轮修改", () => ReviewLastEdit(false), "预览", true));
+        _afterEdit.Children.Add(Tool(Symbol.Undo, "撤销本轮修改", () => ReviewLastEdit(true), "撤销本轮"));
+        _afterEdit.Visibility = Visibility.Collapsed;
+        _assistantResult.Children.Insert(1, _afterEdit);
         panel.Children.Add(_assistantReviewScroll);
         BuildAssistantComposer();
         Grid.SetRow(_assistantCompose, 2);
@@ -144,6 +152,9 @@ public sealed partial class EditorView
     private void ClearProposal(string message, bool error = false)
     {
         _proposal = null;
+        _appliedEdit = null;
+        _afterEdit.Visibility = Visibility.Collapsed;
+        _reviewTitle.Text = "剪辑建议";
         _confirm.Visibility = Visibility.Collapsed;
         _review.Text = message;
         _review.Foreground = Brush(error ? 0xcf5050u : Ink);
@@ -165,20 +176,47 @@ public sealed partial class EditorView
     private void ApplyProposal()
     {
         if (_disposed || IsBusy || _proposal is not { } plan) return;
+        try { ApplyAssistantEdit(plan); }
+        catch (Exception ex) { ClearProposal(ex.Message, true); }
+    }
+
+    private void ApplyAssistantEdit(AssistantPlan plan)
+    {
         StopPlayback();
         CancelTarget();
-        try
+        var time = _time - plan.Cuts.Sum(c => Math.Clamp(_time - c.Start, 0, c.End - c.Start));
+        double start = plan.Cuts.Count > 0 ? plan.Cuts[0].Start : double.MaxValue;
+        if (plan.Captions is { } captions)
+            for (int i = 0; i < captions.Count; ++i)
+                if (captions[i] != plan.Snapshot.Captions[i]) { start = Math.Min(start, captions[i].Start); break; }
+        if (!plan.Apply(_project)) { ClearProposal("未修改工程。"); return; }
+        _time = Math.Clamp(time, 0, _project.TimelineDuration);
+        _selection = _project.ClipIndexAt(_time);
+        _focusIndex = -1;
+        EditApplied();
+        RevealNeedle();
+        ClearProposal($"时长 {Clock(plan.Snapshot.Duration, false)} → {Clock(_project.TimelineDuration, false)}\n\n" +
+            plan.Describe());
+        _reviewTitle.Text = "本轮修改已应用";
+        _appliedEdit = CaptureAssistantSnapshot();
+        _appliedStart = Math.Max(0, Math.Min(start, _project.TimelineDuration) - 1);
+        _afterEdit.Visibility = Visibility.Visible;
+        Status("本轮修改已应用，可预览或撤销。");
+    }
+
+    private void ReviewLastEdit(bool undo)
+    {
+        if (IsBusy || _disposed || _appliedEdit == null) return;
+        if (!_appliedEdit.Matches(_project))
         {
-            var time = _time - plan.Cuts.Sum(c => Math.Clamp(_time - c.Start, 0, c.End - c.Start));
-            if (!plan.Apply(_project)) { ClearProposal("未修改工程。"); return; }
-            ClearProposal("已应用全部建议，按 Ctrl+Z 可一次撤销。");
-            _time = Math.Clamp(time, 0, _project.TimelineDuration);
-            _selection = _project.ClipIndexAt(_time);
-            _focusIndex = -1;
-            EditApplied();
-            RevealNeedle();
+            Status("时间线已变化，请使用编辑器的撤销和重做。", true);
+            return;
         }
-        catch (Exception ex) { ClearProposal(ex.Message, true); }
+        if (!undo) { StopPlayback(); Seek(_appliedStart); TogglePlayback(); return; }
+        if (!_project.CanUndo) return;
+        History(false);
+        ClearProposal("已撤销本轮修改。");
+        Status("已撤销本轮修改。");
     }
 
     private Task<T> WithEditor<T>(AssistantBridge? owner, CancellationToken token, Func<T> action)

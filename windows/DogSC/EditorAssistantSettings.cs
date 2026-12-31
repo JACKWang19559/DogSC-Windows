@@ -242,25 +242,56 @@ public sealed partial class EditorView
         {
             var name = client switch { AssistantClient.Claude => "Claude Code",
                 AssistantClient.Antigravity => "Antigravity CLI", _ => client.ToString() };
-            var connected = clients.IsConnected(client);
+            var supportsSkill = clients.SupportsSkill(client);
+            var connected = false;
             var info = Detail(name, "");
             var button = Plain("", "管理 " + name + " 的 DogSC 连接", () => { });
+            var install = Plain("补装技能", "为 " + name + " 补装 DogSC 技能", () => { }, true);
+            var controls = Row(4);
+            controls.Children.Add(install);
+            controls.Children.Add(button);
             void Render()
             {
-                ((TextBlock)info.Children[1]).Text = connected ? "✓ 已连接 · 已添加 DogSC 工具" : "连接后可从该应用提交剪辑建议";
+                connected = clients.IsConnected(client);
+                var needsSkill = connected && supportsSkill && !clients.HasSkill(client);
+                ((TextBlock)info.Children[1]).Text = !connected ? "连接后可从该应用提交剪辑建议" :
+                    needsSkill ? "✓ 已连接 · 配套技能不完整" :
+                    supportsSkill ? "✓ 已连接 · 已添加 DogSC 工具和技能" : "✓ 已连接 · DogSC 工具自带使用说明";
+                install.Visibility = needsSkill ? Visibility.Visible : Visibility.Collapsed;
                 button.Content = Label(connected ? "移除" : "连接", 12, connected ? Muted : Ink, true);
                 AutomationProperties.SetName(button, (connected ? "移除 " : "连接 ") + name);
             }
             Render();
             var confirm = new Flyout();
             var question = Hint("");
-            var yes = Plain("确认","确认修改此客户端的 MCP 配置", () => { },true);
+            var yes = Plain("确认", "确认操作", () => { }, true);
             confirm.Content = new StackPanel { Width = 246, Spacing = 10, Children = { question,yes } };
+            var repairing = false;
+            install.Click += (_, _) =>
+            {
+                if (changing) return;
+                repairing = true;
+                question.Text = $"为 {name} 补装 DogSC 技能？当前工程的共享状态保持不变。";
+                AutomationProperties.SetName(yes, "确认补装 " + name + " 的 DogSC 技能");
+                confirm.ShowAt(install);
+            };
             button.Click += (_, _) =>
             {
                 if (changing) return;
-                question.Text = connected ? $"从 {name} 移除 DogSC 配置并停止共享当前工程？" :
-                    $"在 {name} 的用户配置中添加 DogSC 工具，并允许本机客户端访问当前工程？";
+                repairing = false;
+                if (connected)
+                {
+                    question.Text = $"从 {name} 移除 DogSC MCP 服务，并停止向所有本机客户端共享当前工程？" +
+                        (supportsSkill ? "\n将一并移除配套技能，保留你修改过的文件。" : "");
+                }
+                else
+                {
+                    var skill = supportsSkill ? "安装配套技能，" : "";
+                    question.Text = $"在 {name} 的用户配置中注册 DogSC MCP 服务，{skill}并向本机客户端共享当前工程？" +
+                        (supportsSkill ? "" : "\nOpenCode 使用工具自带的说明，无需安装技能。") +
+                        (client == AssistantClient.Antigravity ? "\n连接期间，DogSC 内置的 Antigravity 助手（agy）不可用。" : "");
+                }
+                AutomationProperties.SetName(yes, (connected ? "确认移除 " : "确认连接 ") + name);
                 confirm.ShowAt(button);
             };
             yes.Click += async (_, _) =>
@@ -270,28 +301,37 @@ public sealed partial class EditorView
                 confirm.Hide();
                 body.IsHitTestVisible = false;
                 var previouslyShared = _activeProject != null;
+                var connecting = !connected;
                 try
                 {
-                    if (!connected) ShareActiveProject(true);
-                    await clients.SetConnectedAsync(client, !connected, stop);
-                    if (connected) ShareActiveProject(false);
-                    connected = !connected;
-                    Render();
-                    Explain(connected ? $"已连接 {name}，请在该应用中重新加载 MCP。" : $"已移除 {name} 并停止本次共享。");
+                    if (repairing)
+                    {
+                        if (!clients.IsConnected(client)) throw new IOException("连接已失效，请重新连接。");
+                        await clients.SetConnectedAsync(client, true, stop);
+                        Explain($"已为 {name} 补装 DogSC 技能。");
+                    }
+                    else
+                    {
+                        if (connecting) ShareActiveProject(true);
+                        await clients.SetConnectedAsync(client, connecting, stop);
+                        if (!connecting) ShareActiveProject(false);
+                        Explain(connecting ? $"已连接 {name}，请在该应用中重新加载 MCP。" : $"已移除 {name} 并停止本次共享。");
+                    }
                 }
                 catch (Exception ex)
                 {
-                    if (!previouslyShared) ShareActiveProject(false);
+                    if (!repairing && connecting && !previouslyShared) ShareActiveProject(false);
                     Explain(ex.Message,true);
                 }
                 finally
                 {
+                    Render();
                     access.IsOn = _activeProject != null;
                     body.IsHitTestVisible = true;
                     changing = false;
                 }
             };
-            body.Children.Add(Pair(info,button));
+            body.Children.Add(Pair(info,controls));
         }
         body.Children.Add(Detail("其他 MCP 客户端","在 Cursor 等应用中添加以下配置。使用时请打开 DogSC 并允许访问当前工程。"));
         var copy = Row(8);

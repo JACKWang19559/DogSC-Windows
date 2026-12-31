@@ -27,9 +27,9 @@ pwsh -File .\windows\build-installer.ps1
 
 ### 本机助手与外部客户端
 
-`AssistantCli` 在打开助手时检测本机工具，通过标准输入传递指令及时间线。Codex 截图会去除文件名并重新编码，临时工作目录在请求结束时清理。提供商保管自己的登录状态。
+`AssistantCli` 在打开助手时检测本机工具，预览模式通过标准输入传递指令及时间线。直接剪辑时，Codex 和 Claude Code 通过独立的临时 MCP 会话读取当前时间线、提交本轮修改。Codex 截图会去除文件名并重新编码，临时工作目录在请求结束时清理。提供商保管自己的登录状态。
 
-`AssistantConnections` 管理用户级注册。明确开启共享后，`DogSC.Mcp.exe --active` 通过当前用户的内存映射定位会话。连接配置不保存会话码。一次性会话配置仍可使用。
+`AssistantConnections` 管理用户级注册和配套技能。明确开启共享后，`DogSC.Mcp.exe --active` 通过当前用户的内存映射定位会话。连接配置不保存会话码。一次性会话配置仍可使用。参见[Mac 原版与 Windows 的两种接入方式](AI助手对照.md)。
 
 运行 `dotnet run --project windows/CoreTests -c Release -- --assistant` 可单独测试助手。设环境变量 `DOGSC_TEST_MCP` 为本机 DogSC.Mcp.exe 的完整路径可测试两种 MCP 连接及撤销访问。使用 `--detect-assistants` 可检查安装和登录。另有 `--live-codex-once` 会发送一次含虚构字幕的真实请求并消耗账号额度，常规测试不会运行它。
 

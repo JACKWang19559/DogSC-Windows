@@ -43,6 +43,8 @@ public sealed class AssistantConnections(string launcher, string? home = null)
                 return Path.Combine(root, ".gemini", "config", "mcp_config.json");
             case AssistantClient.OpenCode:
                 var path = Path.Combine(Folder("XDG_CONFIG_HOME", ".config"), "opencode", "opencode.json");
+                RejectLinkedPath(path);
+                RejectLinkedPath(path + "c");
                 if (File.Exists(path) && File.Exists(path + "c"))
                     throw new IOException("检测到多份 OpenCode 配置，请手动选择要修改的配置。");
                 return File.Exists(path + "c") ? path + "c" : path;
@@ -55,6 +57,36 @@ public sealed class AssistantConnections(string launcher, string? home = null)
         try { return Inspect(client, Read(Configuration(client)), out _) == Registration.Ours; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         { return false; }
+    }
+
+    public bool SupportsSkill(AssistantClient client) =>
+        client is AssistantClient.Claude or AssistantClient.Codex or AssistantClient.Antigravity;
+
+    private static AssistantClientSkill Skill(AssistantClient client, string configuration)
+    {
+        string folder = Path.GetDirectoryName(configuration)!;
+        string root = client switch
+        {
+            AssistantClient.Claude => Path.Combine(folder, ".claude"),
+            AssistantClient.Codex => folder,
+            AssistantClient.Antigravity => Path.Combine(Path.GetDirectoryName(folder)!, "antigravity-cli"),
+            _ => throw new ArgumentOutOfRangeException(nameof(client))
+        };
+        return new AssistantClientSkill(Path.GetFullPath(Path.Combine(root, "skills", "dogsc-editor", "SKILL.md")));
+    }
+
+    public bool HasSkill(AssistantClient client)
+    {
+        try { return SupportsSkill(client) && Skill(client, Configuration(client)).IsInstalled(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        { return false; }
+    }
+
+    // Revoking access takes precedence even if the user edited, moved or locked the skill.
+    private static void RemoveUnchanged(AssistantClientSkill? skill)
+    {
+        try { skill?.Remove(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     public async Task SetConnectedAsync(AssistantClient client, bool connect, CancellationToken token = default)
@@ -71,31 +103,46 @@ public sealed class AssistantConnections(string launcher, string? home = null)
             var state = Inspect(client, original, out var patch, buildPatch: true);
             if (state == Registration.Other)
                 throw new IOException("已有名为 dogsc 的其他配置，已保留原设置。请先检查同名连接。");
-            if (connect == (state == Registration.Ours)) return;
             token.ThrowIfCancellationRequested();
-            if (client is AssistantClient.Claude or AssistantClient.Codex)
+            var skill = SupportsSkill(client) ? Skill(client, path) : null;
+            bool installed = connect && skill?.Install() == true;
+            try
             {
-                string[] scope = client == AssistantClient.Claude ? ["--scope", "user"] : [];
-                string[] command = connect
-                    ? ["mcp", "add", .. scope, "dogsc", "--", launcher, "--active"]
-                    : ["mcp", "remove", .. scope, "dogsc"];
-                if (ClientCommand != null) await ClientCommand(client, command, token).ConfigureAwait(false);
-                else
-                {
-                    // An alternate home is an isolated fixture; never pass it to a real user's CLI.
-                    if (home != null) throw new IOException("未指定隔离的 MCP 客户端。");
-                    await RegisterAsync(client, command, path, original, token).ConfigureAwait(false);
-                }
+                token.ThrowIfCancellationRequested();
+                if (connect != (state == Registration.Ours))
+                    await ChangeRegistrationAsync(client, connect, path, original, patch, token).ConfigureAwait(false);
             }
-            else
+            catch
             {
-                Replace(path, original, patch!, token);
+                if (installed) RemoveUnchanged(skill);
+                throw;
             }
-            if (Inspect(client, Read(path), out _) != (connect ? Registration.Ours : Registration.Missing))
-                throw new IOException("工具没有确认这次更改，请检查 MCP 设置。");
+            if (!connect) RemoveUnchanged(skill);
         }
         catch (JsonException) { throw new IOException("无法安全读取工具配置，请检查 JSON 格式和重复的字段。"); }
         finally { Changes.Release(); }
+    }
+
+    private async Task ChangeRegistrationAsync(AssistantClient client, bool connect, string path, byte[]? original,
+        byte[]? patch, CancellationToken token)
+    {
+        if (client is AssistantClient.Claude or AssistantClient.Codex)
+        {
+            string[] scope = client == AssistantClient.Claude ? ["--scope", "user"] : [];
+            string[] command = connect
+                ? ["mcp", "add", .. scope, "dogsc", "--", launcher, "--active"]
+                : ["mcp", "remove", .. scope, "dogsc"];
+            if (ClientCommand != null) await ClientCommand(client, command, token).ConfigureAwait(false);
+            else
+            {
+                // An alternate home is an isolated fixture; never pass it to a real user's CLI.
+                if (home != null) throw new IOException("未指定隔离的 MCP 客户端。");
+                await RegisterAsync(client, command, path, original, token).ConfigureAwait(false);
+            }
+        }
+        else Replace(path, original, patch!, token);
+        if (Inspect(client, Read(path), out _) != (connect ? Registration.Ours : Registration.Missing))
+            throw new IOException("工具没有确认这次更改，请检查 MCP 设置。");
     }
 
     private static async Task RegisterAsync(AssistantClient client, string[] command, string path, byte[]? original,
@@ -121,8 +168,25 @@ public sealed class AssistantConnections(string launcher, string? home = null)
         }
     }
 
+    private static void RejectLinkedPath(string path)
+    {
+        var parts = new Stack<string>();
+        for (string? part = Path.GetFullPath(path); part != null; part = Path.GetDirectoryName(part))
+            parts.Push(part);
+        foreach (string part in parts)
+        {
+            try
+            {
+                if ((File.GetAttributes(part) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("配置路径包含链接，已保留原文件。");
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { break; }
+        }
+    }
+
     private static byte[]? Read(string path)
     {
+        RejectLinkedPath(path);
         var file = new FileInfo(path);
         if (Directory.Exists(path) || (file.Exists && file.LinkTarget != null))
             throw new IOException("无法安全编辑此配置路径。");
