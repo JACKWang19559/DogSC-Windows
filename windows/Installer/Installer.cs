@@ -21,8 +21,11 @@ namespace DogSC.Setup
         static readonly Assembly Self = Assembly.GetExecutingAssembly();
         readonly string sandbox, menu, desktop, temp;
         readonly Stack<Action> undo = new Stack<Action>();
-        public readonly string Root;
-        public bool IsUpgrade => File.Exists(Path.Combine(Root, Manifest));
+        readonly string original, registration;
+        bool fromTemp;
+        public string Root { get; private set; }
+        public bool IsUpgrade { get; }
+        bool Relocating => IsUpgrade && !Names.Equals(original, Root);
         public bool HasDesktop => File.Exists(desktop);
         public string App => Path.Combine(Root, "DogSC.exe");
         public static readonly bool Removing = Self.GetManifestResourceInfo("DogSC.zip") == null;
@@ -42,17 +45,133 @@ namespace DogSC.Setup
                 Environment.GetFolderPath(folder);
             var data = Folder(Environment.SpecialFolder.LocalApplicationData);
             if (String.IsNullOrWhiteSpace(data)) throw new IOException("找不到当前用户的本地应用目录。");
-            Root = Path.Combine(data, "Programs", "DogSC");
+            registration = RegisteredRoot();
+            original = registration ?? (Removing ? Normalize(Path.GetDirectoryName(Self.Location))
+                                                : Normalize(Path.Combine(data, "Programs", "DogSC")));
+            CheckLocation(original);
+            Root = original;
+            IsUpgrade = File.Exists(Inside(original, Manifest));
+            if (Removing && !IsUpgrade) throw new IOException("找不到原安装清单。");
             temp = Path.Combine(data, "Temp");
             menu = Path.Combine(Folder(Environment.SpecialFolder.Programs), "DogSC.lnk");
             desktop = Path.Combine(Folder(Environment.SpecialFolder.DesktopDirectory), "DogSC.lnk");
         }
 
+
+        string RegisteredRoot()
+        {
+            if (sandbox != null)
+            {
+                string file = Inside(sandbox, "Uninstall.txt");
+                if (!File.Exists(file)) return null;
+                const string prefix = "InstallLocation=";
+                var line = File.ReadLines(file).FirstOrDefault(l => l.StartsWith(prefix, StringComparison.Ordinal));
+                if (line == null) throw new InvalidDataException("找不到已登记的安装目录。");
+                return Normalize(line.Substring(prefix.Length));
+            }
+            using (var key = Registry.CurrentUser.OpenSubKey(RegistryKey))
+                return key == null ? null : Normalize(key.GetValue("InstallLocation") as string);
+        }
+
+        string Normalize(string input)
+        {
+            var path = (input ?? "").Trim().Replace('/', '\\');
+            if (path.Length < 3 || path[1] != ':' || path[2] != '\\' ||
+                !((path[0] >= 'a' && path[0] <= 'z') || (path[0] >= 'A' && path[0] <= 'Z')))
+                throw new IOException(@"请填写完整的本机安装路径，例如 D:\应用\DogSC。");
+            path = path.TrimEnd('\\');
+            if (path.Length < 4) throw new IOException("请选择一个文件夹，不能直接装在磁盘根目录。");
+            foreach (string part in path.Substring(3).Split('\\'))
+            {
+                if (String.IsNullOrWhiteSpace(part) || part.EndsWith(".") || part.EndsWith(" ") ||
+                    part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                    System.Text.RegularExpressions.Regex.IsMatch(part, @"^(CON|PRN|NUL|AUX|LPT[1-9]|COM[1-9])(\.|$)",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                    throw new IOException("目录名称无效，请使用“浏览”选择其他位置。");
+            }
+            path = Path.GetFullPath(path);
+            if (sandbox != null && !IsBelow(path, sandbox))
+            {
+                // A two-volume test uses a second, explicitly marked fixture in
+                // TEMP. Never let a test write to a regular install directory.
+                var id = Path.GetFileName(sandbox);
+                var peer = Path.Combine(Path.GetTempPath(), "DogSC.Setup", "Tests", id);
+                if (!IsBelow(path, peer) || Names.Equals(Path.GetPathRoot(peer), Path.GetPathRoot(sandbox)) ||
+                    !File.Exists(Inside(peer, ".dogsc-fixture")) ||
+                    File.ReadAllText(Inside(peer, ".dogsc-fixture")).Trim() != id)
+                    throw new IOException("安装路径超出测试目录。");
+            }
+            return path;
+        }
+
+        static bool IsBelow(string path, string parent) =>
+            path.StartsWith(parent + "\\", StringComparison.OrdinalIgnoreCase);
+
+        static void CheckLocation(string path)
+        {
+            for (var dir = path; dir != null; dir = Path.GetDirectoryName(dir))
+            {
+                RejectLink(dir);
+                if (File.Exists(dir)) throw new IOException("路径中有同名文件，请选择其他文件夹。");
+            }
+        }
+
+        public void SetDestination(string input)
+        {
+            if (Removing) throw new InvalidOperationException("卸载时不能更改安装目录。");
+            string path = Normalize(input);
+            CheckLocation(path);
+            if (IsUpgrade && (IsBelow(path, original) || IsBelow(original, path)))
+                throw new IOException("新旧安装目录不能互相包含，请另选一个文件夹。");
+            if ((!IsUpgrade || !Names.Equals(path, original)) && Directory.Exists(path) &&
+                Directory.EnumerateFileSystemEntries(path).Any())
+                throw new IOException("所选文件夹已有其他内容。请新建或选择一个空文件夹。");
+            Root = path;
+        }
+
+        // Windows keeps the running uninstaller mapped. When the user installs on
+        // another drive, run an identical copy in the per-user temp directory so
+        // all managed files can be removed on their own volume.
+        public bool StartRemovalCopyIfNeeded(string[] args)
+        {
+            if (!Removing || Names.Equals(Path.GetPathRoot(original), Path.GetPathRoot(temp))) return false;
+            string source = Inside(original, Uninstaller);
+            if (!Names.Equals(Self.Location, source))
+            {
+                string predecessor = Environment.GetEnvironmentVariable("DOGSC_UNINSTALL_PARENT");
+                if (!Names.Equals(Path.GetDirectoryName(Self.Location), temp) ||
+                    !Int32.TryParse(predecessor, out var pid) ||
+                    !Names.Equals(Hash(Self.Location), Hash(source)))
+                    throw new IOException("请从原安装目录运行卸载程序。");
+                try
+                {
+                    using (var parent = Process.GetProcessById(pid))
+                        if (!parent.WaitForExit(10000)) throw new IOException("退出安装程序后请重试。");
+                }
+                catch (ArgumentException) { } // The launching process already exited.
+                fromTemp = true;
+                return false;
+            }
+            CheckLocation(temp);
+            Directory.CreateDirectory(temp);
+            var copy = Inside(temp, "DogSC-Uninstall-" + Guid.NewGuid().ToString("N") + ".exe");
+            File.Copy(source, copy);
+            var launch = new ProcessStartInfo(copy, String.Join(" ", args.Select(s => "\"" + s + "\""))) {
+                UseShellExecute = false, WorkingDirectory = temp, CreateNoWindow = sandbox != null };
+            launch.EnvironmentVariables["DOGSC_UNINSTALL_PARENT"] = Process.GetCurrentProcess().Id.ToString();
+            using (Process.Start(launch)) { }
+            return true;
+        }
+
         static void RejectLink(string path)
         {
-            if ((File.Exists(path) || Directory.Exists(path)) &&
-                (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("请移除安装目录内的链接后重试。");
+            try
+            {
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("安装目录不能包含符号链接或目录联接，请选择其他位置。");
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
         }
 
         static string Inside(string parent, string relative)
@@ -88,13 +207,13 @@ namespace DogSC.Setup
             undo.Push(() => { Parent(from); File.Move(to, from); });
         }
 
-        Dictionary<string, string> Installed()
+        Dictionary<string, string> Installed(string folder)
         {
             var files = new Dictionary<string, string>(Names);
-            var path = Inside(Root, Manifest);
+            var path = Inside(folder, Manifest);
             if (!File.Exists(path))
             {
-                if (Removing || Directory.EnumerateFileSystemEntries(Root).Any())
+                if (IsUpgrade || Removing || Directory.EnumerateFileSystemEntries(folder).Any())
                     throw new IOException("此目录包含其他文件，请先将文件移出。安装器不会覆盖未登记的内容。");
                 return files;
             }
@@ -108,7 +227,7 @@ namespace DogSC.Setup
                 var pair = line.Split('\t');
                 if (pair.Length != 2 || pair[0].Length != 64 || !pair[0].All(Uri.IsHexDigit))
                     throw new InvalidDataException("文件记录无效。");
-                Inside(Root, pair[1]);
+                Inside(folder, pair[1]);
                 files.Add(pair[1], pair[0]);
             }
             if (!files.ContainsKey("DogSC.exe") || !files.ContainsKey(Uninstaller))
@@ -161,27 +280,23 @@ namespace DogSC.Setup
             Parent(path);
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true));
             dynamic link = shell.CreateShortcut(path);
-            if (exists && !Names.Equals((string)link.TargetPath, App))
+            var previousApp = Path.Combine(original, "DogSC.exe");
+            bool owned = exists && (Names.Equals((string)link.TargetPath, previousApp) ||
+                                    Names.Equals((string)link.TargetPath, App));
+            if (exists && !owned)
             {
                 if (!needed) return;
                 throw new IOException("已有同名快捷方式，请先改名后再试。\n" + path);
             }
-            if (exists == needed) return;
-            if (needed)
-            {
-                link.TargetPath = App;
-                link.WorkingDirectory = Root;
-                link.IconLocation = App + ",0";
-                link.Description = "DogSC 屏幕录制与剪辑";
-                undo.Push(() => File.Delete(path));
-                link.Save();
-            }
-            else
-            {
-                var saved = File.ReadAllBytes(path);
-                File.Delete(path);
-                undo.Push(() => File.WriteAllBytes(path, saved));
-            }
+            if (exists && needed && Names.Equals((string)link.TargetPath, App)) return;
+            var saved = exists ? File.ReadAllBytes(path) : null;
+            undo.Push(() => { if (saved == null) File.Delete(path); else File.WriteAllBytes(path, saved); });
+            if (!needed) { File.Delete(path); return; }
+            link.TargetPath = App;
+            link.WorkingDirectory = Root;
+            link.IconLocation = App + ",0";
+            link.Description = "DogSC 屏幕录制与剪辑";
+            link.Save();
         }
 
         void Register()
@@ -194,6 +309,8 @@ namespace DogSC.Setup
             if (sandbox != null)
             {
                 var path = Inside(sandbox, "Uninstall.txt");
+                byte[] saved = File.Exists(path) ? File.ReadAllBytes(path) : null;
+                undo.Push(() => { if (saved == null) File.Delete(path); else File.WriteAllBytes(path, saved); });
                 if (Removing) File.Delete(path);
                 else File.WriteAllLines(path, values.Select(v => v.Key + "=" + v.Value));
                 return;
@@ -204,7 +321,7 @@ namespace DogSC.Setup
             {
                 if (key != null)
                 {
-                    if (!Names.Equals(key.GetValue("InstallLocation") as string, Root))
+                    if (!Names.Equals(Normalize(key.GetValue("InstallLocation") as string), registration))
                         throw new IOException("已登记其他安装位置，原有安装将保留。");
                     previous = key.GetValueNames().ToDictionary(n => n, n => key.GetValue(n));
                 }
@@ -219,17 +336,40 @@ namespace DogSC.Setup
             Write(Removing ? null : values);
         }
 
+        static void CleanupStage(string path, string parent)
+        {
+            if (!Names.Equals(Path.GetDirectoryName(path), parent) ||
+                !Path.GetFileName(path).StartsWith(".dogsc-", StringComparison.Ordinal)) return;
+            try { if (Directory.Exists(path)) Directory.Delete(path, true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
         public void Run(bool shortcut, Action<int, string> progress)
         {
-            RejectLink(Path.GetDirectoryName(Root));
-            RejectLink(Root);
-            Directory.CreateDirectory(Root);
-            if (Removing && !Names.Equals(Self.Location, Path.Combine(Root, Uninstaller)))
+            if (!Names.Equals(RegisteredRoot(), registration))
+                throw new IOException("安装位置已经变更，请重新打开安装程序。");
+            if (!Removing) SetDestination(Root);
+            CheckLocation(original);
+            if (Removing && !fromTemp && !Names.Equals(Self.Location, Inside(original, Uninstaller)))
                 throw new IOException("请从原安装目录运行卸载程序。");
-            var old = Installed();
+            var existingRoot = IsUpgrade ? original : Root;
+            if (!Removing && IsUpgrade && !File.Exists(Inside(original, Manifest)))
+                throw new IOException("原安装清单已变更，请重新打开安装程序。");
+            if (IsUpgrade && File.Exists(Inside(original, "DogSC.exe")))
+            {
+                try { using (File.Open(Inside(original, "DogSC.exe"), FileMode.Open, FileAccess.Read, FileShare.None)) { } }
+                catch (IOException) { throw new IOException("请退出 DogSC 后重试。"); }
+            }
+            Directory.CreateDirectory(Root);
+            CheckLocation(Root);
+            var old = Installed(existingRoot);
             var stage = Inside(Root, ".dogsc-" + Guid.NewGuid().ToString("N"));
             var fresh = Path.Combine(stage, "new");
-            var backup = Path.Combine(stage, "old");
+            // Keep each move on its own volume. Until registration succeeds the
+            // complete old install can be restored even if the target is on D:.
+            var backup = Relocating ? Inside(original, ".dogsc-old-" + Guid.NewGuid().ToString("N"))
+                                    : Path.Combine(stage, "old");
             var parents = new HashSet<string>(Names);
             bool safeCleanup = true;
             Directory.CreateDirectory(stage);
@@ -237,20 +377,15 @@ namespace DogSC.Setup
             {
                 if (!Removing) Extract(fresh, progress);
                 progress(72, "检查已安装的文件");
-                if (File.Exists(App))
-                {
-                    try { using (File.Open(App, FileMode.Open, FileAccess.Read, FileShare.None)) { } }
-                    catch (IOException) { throw new IOException("请退出 DogSC 后重试。"); }
-                }
                 foreach (var item in old)
                 {
-                    var path = Inside(Root, item.Key);
+                    var path = Inside(existingRoot, item.Key);
                     if (!File.Exists(path) || Hash(path) != item.Value) continue;
                     Move(path, Inside(backup, item.Key));
-                    for (var dir = Path.GetDirectoryName(path); !Names.Equals(dir, Root); dir = Path.GetDirectoryName(dir))
+                    for (var dir = Path.GetDirectoryName(path); !Names.Equals(dir, existingRoot); dir = Path.GetDirectoryName(dir))
                         parents.Add(dir);
                 }
-                if (old.Count > 0) Move(Inside(Root, Manifest), Inside(backup, Manifest));
+                if (old.Count > 0) Move(Inside(existingRoot, Manifest), Inside(backup, Manifest));
 
                 progress(84, Removing ? "移除程序文件" : "安装程序文件");
                 if (!Removing)
@@ -266,7 +401,7 @@ namespace DogSC.Setup
                 progress(94, "更新快捷方式");
                 Shortcut(menu, !Removing);
                 Shortcut(desktop, !Removing && shortcut);
-                if (Removing)
+                if (Removing && !fromTemp)
                 {
                     // A mapped executable can be renamed but only deleted once this process exits.
                     var own = Inside(backup, Uninstaller);
@@ -288,13 +423,13 @@ namespace DogSC.Setup
             }
             finally
             {
-                if (safeCleanup && Names.Equals(Path.GetDirectoryName(stage), Root))
+                if (safeCleanup)
                 {
-                    try { Directory.Delete(stage, true); }
-                    catch (IOException) { }
+                    CleanupStage(stage, Root);
+                    if (Relocating) CleanupStage(backup, original);
                 }
             }
-            foreach (var dir in parents.OrderByDescending(d => d.Length).Concat(new[] { Root }))
+            foreach (var dir in parents.OrderByDescending(d => d.Length).Concat(new[] { existingRoot }))
             {
                 try { if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir); }
                 catch (IOException) { }

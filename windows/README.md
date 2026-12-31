@@ -1,4 +1,4 @@
-# DogSC for Windows 1.0.0
+# DogSC for Windows 1.0.1
 
 Windows 版支持录屏与摄像头、多素材剪辑、背景、光标、隐私遮挡、画中画、3D 运镜和 MP4 导出。1.0 提供浅色与深色剪辑台、标题和步骤卡片、双语字幕、动效、背景音乐、按键提示、30/60 fps 输出和按当前用户安装。[查看使用说明](使用说明.md)或[验证记录](验证记录.md)。
 
@@ -18,12 +18,12 @@ pwsh -File .\windows\build-installer.ps1
 脚本从 PATH 寻找 ffmpeg.exe。也可以用 `-FFmpegPath` 指定二进制，搭配 `-FFmpegLicense` 指定其发行版附带的许可证。使用 `-NoZip` 可以只生成可执行目录。
 
 - 主程序位于 `dist\DogSC\DogSC.exe`。
-- 便携包位于 `dist\DogSC-v1.0.0-windows-x64.zip`，同目录含 SHA-256 校验文件。
+- 便携包位于 `dist\DogSC-v1.0.1-windows-x64.zip`，同目录含 SHA-256 校验文件。
 - 发布脚本调用 `windows/setup-speech.ps1` 下载并校验固定版本的 whisper.cpp CPU 程序、Whisper Base 多语模型和许可。复用 `.tools/speech04`，开发机也可单独运行该脚本并用 `-CopyTo` 指定目标 speech 目录。便携版解压后无需联网下载模型。
 - Windows App SDK 的原生文件、XAML 资源和 FFmpeg 必须与主程序一起分发。构建时会检查关键依赖。为便于回滚，重复打包会把旧的程序目录放在 `.tools\previous-build-*`。工程另存于用户指定的目录。
 - 若机器缺少 VC++ 运行库，请参阅[使用说明](使用说明.md)。本地发布脚本不配置代码签名，也不会上传文件。
 
-安装程序为 `dist\DogSC-v1.0.0-windows-x64-setup.exe`。在已有 v0.4.0 和 v1.0.0 便携包的机器上，用 `pwsh -File .\windows\build-installer.ps1 -Test` 在隔离目录检查升级、回滚和卸载。构建器通过 .NET SDK 的 Roslyn 编译本机 .NET Framework 4.x 引导程序。
+安装程序为 `dist\DogSC-v1.0.1-windows-x64-setup.exe`。在 dist 中放入 v1.0.0 安装程序及其 .sha256 校验文件，并生成 v1.0.1 便携包。用 `pwsh -File .\windows\build-installer.ps1 -Test -PreviousVersion 1.0.0` 在隔离目录检查自选路径、保留安装位置、更换目录、回滚与卸载。构建器通过 .NET SDK 的 Roslyn 编译本机 .NET Framework 4.x 引导程序。
 
 ## 代码结构
 

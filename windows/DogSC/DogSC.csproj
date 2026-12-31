@@ -7,7 +7,7 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <AssemblyName>DogSC</AssemblyName>
     <RootNamespace>DogSC</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <UseWinUI>true</UseWinUI>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableMsixTooling>false</EnableMsixTooling>

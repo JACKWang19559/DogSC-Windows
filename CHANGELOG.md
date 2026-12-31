@@ -1,5 +1,19 @@
 # 版本记录
 
+## DogSC Windows v1.0.1
+
+安装时可以选择目录，已装好 v1.0.0 的用户也可以直接升级并换盘。
+
+- 点「浏览」选择 `D:\应用`，安装器会填写 `D:\应用\DogSC`。选中的文件夹已叫 DogSC 时会直接使用。
+- 也可以在「安装位置」输入完整路径，手动输入时不会再追加文件夹名。
+- 升级时默认沿用原目录。更改后，开始菜单、桌面快捷方式和卸载入口会指向新位置。个人文件和录屏保留在原处。
+
+适用于 Windows 11 x64。普通安装请下载 `DogSC-v1.0.1-windows-x64-setup.exe`，免安装使用请下载 `DogSC-v1.0.1-windows-x64.zip` 并完整解压。两个文件的校验值见 `SHA256SUMS.txt`。
+
+[使用说明](https://github.com/JACKWang19559/DogSC-Windows/blob/v1.0.1/windows/使用说明.md) · [Mac 原项目](https://github.com/laogou717/dogsc)
+
+安装程序未签名。升级前请先退出 DogSC。新目录需有写入权限，且不能包含其他文件。
+
 ## DogSC Windows v1.0.0
 
 适用于 Windows 11 x64。安装版和便携版任选一个。

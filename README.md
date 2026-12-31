@@ -2,13 +2,13 @@
 
 在 Windows 11 上录制屏幕、剪掉多余片段、给操作步骤加字幕和动效，最后导出 MP4。
 
-[下载安装版](https://github.com/JACKWang19559/DogSC-Windows/releases/download/v1.0.0/DogSC-v1.0.0-windows-x64-setup.exe) · [下载便携版](https://github.com/JACKWang19559/DogSC-Windows/releases/download/v1.0.0/DogSC-v1.0.0-windows-x64.zip) · [全部版本](https://github.com/JACKWang19559/DogSC-Windows/releases) · [使用说明](windows/使用说明.md)
+[下载安装版](https://github.com/JACKWang19559/DogSC-Windows/releases/download/v1.0.1/DogSC-v1.0.1-windows-x64-setup.exe) · [下载便携版](https://github.com/JACKWang19559/DogSC-Windows/releases/download/v1.0.1/DogSC-v1.0.1-windows-x64.zip) · [全部版本](https://github.com/JACKWang19559/DogSC-Windows/releases) · [使用说明](windows/使用说明.md)
 
 ![Windows 剪辑台的双语字幕、预览和时间线](docs/images/editor-windows.png)
 
 ## 开始录制
 
-1. 选择适合你的版本。运行安装程序，或完整解压便携包后打开 `DogSC.exe`。
+1. 选择适合你的版本。安装时可以直接输入完整目录，也可以点「浏览」选盘或文件夹。用便携版则完整解压后打开 `DogSC.exe`。
 2. 在录制条选择屏幕、区域、窗口或摄像头。需要旁白时开启麦克风。
 3. 停止录制后进入剪辑台。按空格预览，按 S 分割，选中多余片段后按 D 删除。
 4. 在「字幕」里用本机语音识别生成字幕，双击字幕校对文字。按 Ctrl+S 保存工程，按 Ctrl+E 导出 MP4。

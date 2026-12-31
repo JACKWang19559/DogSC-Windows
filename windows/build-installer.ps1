@@ -74,9 +74,40 @@ namespace DogSC.Setup { static class Build { public const string Version="$Relea
     Write-Host "Built $dest"
 }
 
+function Get-PreviousDogSCSetup([string]$Release) {
+    $name = "DogSC-v$Release-windows-x64-setup.exe"
+    # The work directory can contain a fixture compiled by this script. Only
+    # consider published installers when looking for the previous release.
+    foreach ($folder in (@($dist,$OutputDirectory) | Select-Object -Unique)) {
+        if ([IO.Path]::GetFullPath($folder).TrimEnd('\') -eq [IO.Path]::GetFullPath($work).TrimEnd('\')) { continue }
+        $candidate = Join-Path $folder $name
+        if (!(Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+        if (!(Test-Path -LiteralPath "$candidate.sha256" -PathType Leaf)) {
+            Write-Warning "Ignoring $name without its .sha256 file."
+            continue
+        }
+        $expected = ((Get-Content -LiteralPath "$candidate.sha256" -Raw).Trim() -split '\s+')[0]
+        if ($expected -notmatch '^[a-fA-F0-9]{64}$' -or
+            (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash -ne $expected) {
+            throw "Previous installer checksum failed for $name."
+        }
+        $actual = [Diagnostics.FileVersionInfo]::GetVersionInfo($candidate).FileVersion
+        if ($actual -ne "$Release.0" -and $actual -ne $Release) { throw "Expected installer $Release, found $actual." }
+        Write-Host "Testing with the existing $name (SHA-256 and file version verified)."
+        return $candidate
+    }
+    # Old releases may only have a portable ZIP. Do not put this test fixture
+    # alongside release packages or present it as the previously shipped setup.
+    Write-Warning "Simulated previous installation: using the $Release ZIP with today's installer code."
+    $fixture = Join-Path $work ('simulated-' + [guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($fixture) | Out-Null
+    New-DogSCSetup $Release $fixture | Out-Host
+    return Join-Path $fixture $name
+}
+
 New-DogSCSetup $Version $OutputDirectory
 if ($Test) {
     if ([version]$PreviousVersion -ge [version]$Version) { throw 'Choose a previous version older than the target.' }
-    New-DogSCSetup $PreviousVersion $work
-    & "$source\Test.ps1" -Previous (Join-Path $work "DogSC-v$PreviousVersion-windows-x64-setup.exe") -Current (Join-Path $OutputDirectory "DogSC-v$Version-windows-x64-setup.exe")
+    $previous = Get-PreviousDogSCSetup $PreviousVersion
+    & "$source\Test.ps1" -Previous $previous -Current (Join-Path $OutputDirectory "DogSC-v$Version-windows-x64-setup.exe")
 }
